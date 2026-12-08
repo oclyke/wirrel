@@ -8,7 +8,8 @@ I designed this tool to solve a big problem for myself; the fear of publishing i
 Now I can write in the moment, see how my understanding changes over time, link articles together, and never worry about organization.
 
 Each `create:` commit assigns an article a stable numeric id (its create-order);
-`update:` and `move:` commits evolve it. An article is exactly one markdown file,
+`update:` and `move:` commits evolve it, and a `delete:` commit retires it for
+good — its id is never reassigned. An article is exactly one markdown file,
 so a `create:` commit adds exactly one. Because the id is a permanent handle,
 links survive renames: source files reference articles by `/id/N/`, `build`
 renders pretty slug URLs, and `redirects` emits the id permalink map. Slugs are
@@ -21,10 +22,10 @@ saying so, without forwarding. Articles nest — `parent/index.md` is
 | address | what |
 | --- | --- |
 | `/` | the index: recent changes, the article tree, and the way in to the rest |
-| `/article/<slug>/` | an article, or a tombstone at a slug one moved away from |
-| `/articles/by-id/` | every article, id order |
-| `/articles/by-id/<n>/` | the id permalink; a stub pointing at the article |
-| `/changelog/` | every create, update and move |
+| `/article/<slug>/` | an article, or a tombstone at a slug one moved away from or was deleted at |
+| `/articles/by-id/` | every article, id order; deleted ones struck through |
+| `/articles/by-id/<n>/` | the id permalink; a stub pointing at the article, or a deletion notice |
+| `/changelog/` | every create, update, move and delete |
 | `/changes/by-id/<n>/` | one article's history |
 | `/changes/by-sha/<sha>/` | one commit: its description and diff |
 | `/assets/…` | site assets, `wirrel.css` and `style.css` among them |
@@ -183,7 +184,9 @@ Once any grammar loads, `check` warns about fence languages none covers.
 - `wirrel check` — validate history: subject grammar, lineage, slug
   collisions, commits doing only their own kind of work (a `create:` adds
   exactly one article and changes nothing; an `update:` adds none; a `move:`
-  touches one article; a `meta:` changes no article), dangling `/id/N/` links,
+  touches one article; a `delete:` removes one article and touches no other;
+  a `meta:` changes no article; only a `delete:` removes one), dangling
+  `/id/N/` links, links to deleted articles (a warning; they still resolve),
   missing titles (no frontmatter `title`; the slug stands in),
   non-markdown files under the article root, and an `assets/wirrel.css` the
   build would overwrite.
@@ -191,7 +194,8 @@ Once any grammar loads, `check` warns about fence languages none covers.
 - `wirrel build --out dist` — render the site content: article pages (each with a
   created/updated header linking its changes), the index (with the article
   tree), the id listing, the changelog, a change list and id-permalink stub per article, a diff page per
-  commit, the assets, a tombstone at every retired slug, and a `404.html`.
+  commit, the assets, a tombstone at every vacated slug, a notice at every
+  deleted id, and a `404.html`.
 - `wirrel redirects` — print the id permalink map as JSON on stdout, for a
   separate deploy tool to consume.
 
@@ -231,14 +235,34 @@ The changelog and an article's changes page do name the slugs a `move:` went
 between, as plain text — never as links. The record is history; a slug an article
 has left is not an address, and it may since have changed hands.
 
+## Deleted articles
+
+A `delete:` commit removes one article's file. Ids count `create:` commits, so
+deletion is recorded rather than rewritten out of history — dropping a
+`create:` would renumber every article after it. The deleted id is never
+reassigned; re-creating the same path is a new article with a new id.
+
+Every address the article held keeps answering:
+
+- its last slug gets a tombstone saying an article there was deleted, unless a
+  live article has since reclaimed it;
+- its id permalink becomes a notice naming the article (its title read from
+  the last committed version) and linking to its history, and `/id/N/`
+  redirects there;
+- its changes page and every commit page stay, the delete among them.
+
+A source link to a deleted id hydrates to that notice; `check` warns about it.
+Where a slug has been both moved away from and deleted at, its tombstone tells
+whichever happened last.
+
 ## Layout
 
 - `git.rs` — I/O; shells out to `git`, produces `RawCommit` data.
 - `grammars.rs` — I/O; loads tree-sitter grammars from the grammars directory.
-- `commits.rs` — commit-subject grammar (`create | update | move | meta`).
+- `commits.rs` — commit-subject grammar (`create | update | move | delete | meta`).
 - `routes.rs` — the address scheme; the only module holding URL literals.
 - `model.rs` — pure fold of commits into articles; validation; id permalinks
-  and retired slugs.
+  and vacated slugs.
 - `frontmatter.rs` — the leading `---` metadata block (`title`).
 - `markdown.rs` — pulldown-cmark rendering; hydrates `/id/N/` links to slug URLs.
 - `highlight.rs` — tree-sitter highlighting of code blocks with loaded grammars.
@@ -250,6 +274,8 @@ has left is not an address, and it may since have changed hands.
   `assets/wirrel.css` on every build.
 - `default.css` — the `style.css` written when the repo supplies none.
 - `copy.js` — the copy-button script inlined at the end of every page.
-- `gone_page.rs` — the dead ends: retired-slug tombstone and the 404 body.
+- `gone_page.rs` — the dead ends: slug tombstones, deleted-id notices, and the
+  404 body.
 
-Commit convention: `<type>: <description>`, type one of create, update, move, meta.
+Commit convention: `<type>: <description>`, type one of create, update, move,
+delete, meta.

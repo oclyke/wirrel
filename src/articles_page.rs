@@ -72,17 +72,23 @@ impl<'a> Dir<'a> {
     }
 }
 
+/// Every id ever assigned, deleted ones struck through, so the numbering has
+/// no unexplained gaps.
 pub fn by_id(model: &Model) -> String {
-    let mut articles: Vec<&Article> = model.articles.iter().collect();
+    let mut articles: Vec<&Article> = model.articles.iter().chain(&model.deleted).collect();
     articles.sort_by_key(|a| a.id);
     let mut out = String::from("<h1>articles by id</h1>\n<ul>\n");
     for a in articles {
+        let (title, when) = match &a.deleted {
+            Some(d) => (format!("<s>{}</s>", escape(a.title())), format!("deleted {}", date(d))),
+            None => (escape(a.title()), date(&a.updated).to_string()),
+        };
         out.push_str(&format!(
             "<li><code>{}</code> <a href=\"{}\">{}</a> <small>{}</small></li>\n",
             a.id,
-            routes::article(&a.slug),
-            escape(a.title()),
-            date(&a.updated),
+            a.href(),
+            title,
+            when,
         ));
     }
     out.push_str("</ul>\n");

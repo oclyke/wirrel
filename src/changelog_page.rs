@@ -1,4 +1,4 @@
-//! Generated changelog: every create, update and move, newest first.
+//! Generated changelog: every create, update, move and delete, newest first.
 
 use crate::html::{date, escape, slug_change};
 use crate::model::{Change, ChangeKind, Model};
@@ -16,11 +16,8 @@ pub fn events(model: &Model, limit: Option<usize>) -> String {
 }
 
 fn row(model: &Model, c: &Change) -> String {
-    let what = match model.by_id(c.article) {
-        Some(a) => {
-            let title = a.title();
-            format!("<a href=\"{}\">{}</a>", routes::article(&a.slug), escape(&title))
-        }
+    let what = match model.by_id_ever(c.article) {
+        Some(a) => format!("<a href=\"{}\">{}</a>", a.href(), escape(a.title())),
         None => escape(&c.description),
     };
     let moved = match &c.kind {

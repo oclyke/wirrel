@@ -5,7 +5,7 @@ use crate::frontmatter::Frontmatter;
 use crate::git::{FileChange, RawCommit};
 use crate::highlight::Grammars;
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub type Id = u32;
 
@@ -18,6 +18,8 @@ pub struct Article {
     pub created: String,
     pub updated: String,
     pub past_slugs: Vec<String>,
+    /// When a `delete:` removed it. A deleted article keeps its id for good.
+    pub deleted: Option<String>,
 
     // Derived from the working-tree file; empty until `enrich_from_files` runs.
     pub frontmatter: Frontmatter,
@@ -27,6 +29,14 @@ impl Article {
     /// The frontmatter `title`, else the slug.
     pub fn title(&self) -> &str {
         self.frontmatter.title.as_deref().unwrap_or(&self.slug)
+    }
+
+    /// Where the article answers: its page, or once deleted, its id page.
+    pub fn href(&self) -> String {
+        match self.deleted {
+            Some(_) => crate::routes::article_by_id(self.id),
+            None => crate::routes::article(&self.slug),
+        }
     }
 }
 
@@ -50,6 +60,8 @@ pub enum ChangeKind {
     Update,
     /// Slugs, not paths: a rename that leaves the route alone has `from == to`.
     Move { from: String, to: String },
+    /// The slug the article held when it was deleted.
+    Delete { slug: String },
 }
 
 impl ChangeKind {
@@ -58,13 +70,16 @@ impl ChangeKind {
             ChangeKind::Create => "create",
             ChangeKind::Update => "update",
             ChangeKind::Move { .. } => "move",
+            ChangeKind::Delete { .. } => "delete",
         }
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Model {
+    /// Live articles only.
     pub articles: Vec<Article>,
+    pub deleted: Vec<Article>,
     /// Every article-affecting commit, oldest first.
     pub changes: Vec<Change>,
     /// The article root as a path prefix (`src/`, or empty for the repo root).
@@ -80,8 +95,9 @@ impl Model {
         self.articles.iter().find(|a| a.id == id)
     }
 
-    pub fn max_id(&self) -> Id {
-        self.articles.iter().map(|a| a.id).max().unwrap_or(0)
+    /// Live or deleted: every id ever assigned still names its article.
+    pub fn by_id_ever(&self, id: Id) -> Option<&Article> {
+        self.by_id(id).or_else(|| self.deleted.iter().find(|a| a.id == id))
     }
 
     /// One article's changes, oldest first.
@@ -106,10 +122,15 @@ pub enum Violation {
     MoveOfUnknown { sha: String, path: String },
     MoveTouchesMultipleArticles { sha: String },
     MetaTouchesArticle { sha: String, path: String },
+    DeleteWithoutArticle { sha: String },
+    DeleteTouchesMultipleArticles { sha: String },
+    DeleteOfUnknown { sha: String, path: String },
+    DeleteOutsideDelete { sha: String, path: String },
     SlugCollision { slug: String, ids: (Id, Id) },
     NonMarkdownInRoot { path: String },
     ReservedAssetName { path: String },
     DanglingIdLink { path: String, id: Id },
+    LinkToDeletedArticle { path: String, id: Id },
     MissingTitle { path: String },
     UnknownLanguage { path: String, lang: String },
 }
@@ -127,6 +148,7 @@ impl Violation {
         match self {
             // These don't corrupt the output; titles fall back to the slug.
             Violation::MissingTitle { .. }
+            | Violation::LinkToDeletedArticle { .. }
             | Violation::NonMarkdownInRoot { .. }
             | Violation::ReservedAssetName { .. }
             | Violation::UnknownLanguage { .. } => Severity::Warning,
@@ -163,6 +185,18 @@ impl Violation {
             Violation::MetaTouchesArticle { sha, path } => {
                 format!("{}: `meta:` must not change article {path}", short(sha))
             }
+            Violation::DeleteWithoutArticle { sha } => {
+                format!("{}: `delete:` removed no article", short(sha))
+            }
+            Violation::DeleteTouchesMultipleArticles { sha } => {
+                format!("{}: `delete:` touches more than one article; split it", short(sha))
+            }
+            Violation::DeleteOfUnknown { sha, path } => {
+                format!("{}: `delete:` removed unknown file {path}", short(sha))
+            }
+            Violation::DeleteOutsideDelete { sha, path } => {
+                format!("{}: removes article {path}; that needs its own `delete:`", short(sha))
+            }
             Violation::SlugCollision { slug, ids } => {
                 format!("slug {slug:?} claimed by both id {} and id {}", ids.0, ids.1)
             }
@@ -174,6 +208,9 @@ impl Violation {
             }
             Violation::DanglingIdLink { path, id } => {
                 format!("{path}: link references nonexistent id {id}")
+            }
+            Violation::LinkToDeletedArticle { path, id } => {
+                format!("{path}: link references deleted id {id}; it lands on the deletion notice")
             }
             Violation::MissingTitle { path } => {
                 format!("{path}: no frontmatter `title`; falls back to the slug")
@@ -241,13 +278,16 @@ pub fn check_content(
         violations.push(Violation::MissingTitle { path: path.to_string() });
     }
 
-    let max = model.max_id();
-    violations.extend(
-        crate::markdown::id_refs(content)
-            .into_iter()
-            .filter(|&id| id == 0 || id > max || model.by_id(id).is_none())
-            .map(|id| Violation::DanglingIdLink { path: path.to_string(), id }),
-    );
+    for id in crate::markdown::id_refs(content) {
+        let path = path.to_string();
+        match model.by_id_ever(id) {
+            Some(a) if a.deleted.is_some() => {
+                violations.push(Violation::LinkToDeletedArticle { path, id })
+            }
+            Some(_) => {}
+            None => violations.push(Violation::DanglingIdLink { path, id }),
+        }
+    }
 
     if !grammars.is_empty() {
         violations.extend(
@@ -262,39 +302,53 @@ pub fn check_content(
 }
 
 /// Id permalinks, for hosts that can serve a real redirect; `build` also writes
-/// a stub page at each. Slug history is deliberately not redirected: a retired
+/// a stub page at each. Slug history is deliberately not redirected: a vacated
 /// slug gets a tombstone page instead, so a URL that changed hands never has to
-/// pick a winner. See `retired_slugs`.
+/// pick a winner. See `vacated_slugs`. A deleted article's id page is a real
+/// page rather than a stub, so only its `/id/N/` form needs mapping.
 pub fn plan_redirects(model: &Model) -> Vec<Redirect> {
-    model
-        .articles
-        .iter()
-        .flat_map(|a| {
-            let to = crate::routes::article(&a.slug);
-            [
-                Redirect { from: crate::routes::article_by_id(a.id), to: to.clone() },
-                Redirect { from: crate::routes::id_permalink(a.id), to },
-            ]
-        })
-        .collect()
+    let live = model.articles.iter().flat_map(|a| {
+        let to = crate::routes::article(&a.slug);
+        [
+            Redirect { from: crate::routes::article_by_id(a.id), to: to.clone() },
+            Redirect { from: crate::routes::id_permalink(a.id), to },
+        ]
+    });
+    let deleted = model.deleted.iter().map(|a| Redirect {
+        from: crate::routes::id_permalink(a.id),
+        to: crate::routes::article_by_id(a.id),
+    });
+    live.chain(deleted).collect()
 }
 
-/// Slugs some article has moved away from and no live article has reclaimed,
-/// deduped and sorted. A tombstone says only that something moved on, so two
-/// lineages sharing a retired slug need no disambiguation.
-pub fn retired_slugs(model: &Model) -> Vec<String> {
-    let live: HashSet<&str> = model.articles.iter().map(|a| a.slug.as_str()).collect();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut out = Vec::new();
-    for a in &model.articles {
-        for past in &a.past_slugs {
-            if !live.contains(past.as_str()) && seen.insert(past.as_str()) {
-                out.push(past.clone());
+/// How an article last left a slug.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Departure {
+    Moved,
+    Deleted,
+}
+
+/// Slugs some article has left and no live article has reclaimed, sorted. Each
+/// keeps only its latest departure: a tombstone says what happened at the
+/// address, not to whom, so lineages sharing a slug need no disambiguation.
+pub fn vacated_slugs(model: &Model) -> Vec<(String, Departure)> {
+    let mut last: BTreeMap<&str, Departure> = BTreeMap::new();
+    for c in &model.changes {
+        match &c.kind {
+            ChangeKind::Move { from, to } if from != to => {
+                last.insert(from, Departure::Moved);
             }
+            ChangeKind::Delete { slug } => {
+                last.insert(slug, Departure::Deleted);
+            }
+            _ => {}
         }
     }
-    out.sort();
-    out
+    let live: HashSet<&str> = model.articles.iter().map(|a| a.slug.as_str()).collect();
+    last.into_iter()
+        .filter(|(slug, _)| !live.contains(slug))
+        .map(|(slug, d)| (slug.to_string(), d))
+        .collect()
 }
 
 fn fold(commits: &[RawCommit], root: &str) -> (Model, Vec<Violation>) {
@@ -314,6 +368,16 @@ fn fold(commits: &[RawCommit], root: &str) -> (Model, Vec<Violation>) {
                 continue;
             }
         };
+
+        // Applied anyway so the model still matches the tree; only flagged.
+        if subject.kind != CommitKind::Delete {
+            for p in c.changed.iter().filter_map(deleted_md) {
+                if let Some(idx) = by_path.remove(&p) {
+                    delete_article(&mut model, idx, c, &subject);
+                    violations.push(Violation::DeleteOutsideDelete { sha: c.sha.clone(), path: p });
+                }
+            }
+        }
 
         match subject.kind {
             CommitKind::Meta => {
@@ -371,6 +435,7 @@ fn fold(commits: &[RawCommit], root: &str) -> (Model, Vec<Violation>) {
                         created: c.date.clone(),
                         updated: c.date.clone(),
                         past_slugs: Vec::new(),
+                        deleted: None,
                         frontmatter: Frontmatter::default(),
                     });
                     model.changes.push(change(c, &subject, next_id, &path, ChangeKind::Create));
@@ -448,10 +513,51 @@ fn fold(commits: &[RawCommit], root: &str) -> (Model, Vec<Violation>) {
                     violations.push(Violation::MoveTouchesMultipleArticles { sha: c.sha.clone() });
                 }
             }
+
+            CommitKind::Delete => {
+                let mut deletions = 0;
+                let mut touched = 0;
+                for f in &c.changed {
+                    if let Some(p) = deleted_md(f) {
+                        deletions += 1;
+                        touched += 1;
+                        match by_path.remove(&p) {
+                            Some(idx) => delete_article(&mut model, idx, c, &subject),
+                            None => violations
+                                .push(Violation::DeleteOfUnknown { sha: c.sha.clone(), path: p }),
+                        }
+                    } else if changed_paths(f).iter().any(|p| is_md(p)) {
+                        touched += 1;
+                    }
+                }
+                if deletions == 0 {
+                    violations.push(Violation::DeleteWithoutArticle { sha: c.sha.clone() });
+                }
+                if touched > 1 {
+                    violations
+                        .push(Violation::DeleteTouchesMultipleArticles { sha: c.sha.clone() });
+                }
+            }
         }
     }
 
+    // `by_path` indexes into `articles`, so deleted ones are only split off now.
+    let (deleted, live) = model.articles.drain(..).partition(|a| a.deleted.is_some());
+    model.articles = live;
+    model.deleted = deleted;
     (model, violations)
+}
+
+fn delete_article(
+    model: &mut Model,
+    idx: usize,
+    c: &RawCommit,
+    subject: &crate::commits::Subject,
+) {
+    let art = &mut model.articles[idx];
+    art.deleted = Some(c.date.clone());
+    let (id, slug, path) = (art.id, art.slug.clone(), art.path.clone());
+    model.changes.push(change(c, subject, id, &path, ChangeKind::Delete { slug }));
 }
 
 fn change(
@@ -526,6 +632,13 @@ fn added_md(f: &FileChange) -> Option<String> {
     }
 }
 
+fn deleted_md(f: &FileChange) -> Option<String> {
+    match f {
+        FileChange::Deleted(p) if is_md(p) => Some(p.clone()),
+        _ => None,
+    }
+}
+
 fn touched_md(f: &FileChange) -> Option<String> {
     match f {
         FileChange::Modified(p) if is_md(p) => Some(p.clone()),
@@ -534,11 +647,13 @@ fn touched_md(f: &FileChange) -> Option<String> {
     }
 }
 
-/// Every repo path a change references (both sides of a rename).
+/// Every repo path a change writes (both sides of a rename). Deletions are
+/// judged on their own, before a commit's kind is.
 fn changed_paths(f: &FileChange) -> Vec<&String> {
     match f {
         FileChange::Added(p) | FileChange::Modified(p) => vec![p],
         FileChange::Renamed { from, to } => vec![from, to],
+        FileChange::Deleted(_) => vec![],
     }
 }
 
@@ -568,6 +683,10 @@ mod tests {
 
     fn renamed(from: &str, to: &str) -> FileChange {
         FileChange::Renamed { from: from.into(), to: to.into() }
+    }
+
+    fn deleted(p: &str) -> FileChange {
+        FileChange::Deleted(p.into())
     }
 
     #[test]
@@ -672,7 +791,7 @@ mod tests {
             c("move: rename", vec![renamed("src/direction.md", "src/choosing-direction.md")]),
             c("create: new", vec![added("src/direction.md")]),
         ];
-        assert!(retired_slugs(&build_model(&h, "src")).is_empty());
+        assert!(vacated_slugs(&build_model(&h, "src")).is_empty());
     }
 
     #[test]
@@ -686,7 +805,8 @@ mod tests {
             c("create: a again", vec![added("src/alpha.md")]),
             c("move: a->d", vec![renamed("src/alpha.md", "src/delta.md")]),
         ];
-        assert_eq!(retired_slugs(&build_model(&h, "src")), ["alpha", "bravo"]);
+        let moved = |s: &str| (s.to_string(), Departure::Moved);
+        assert_eq!(vacated_slugs(&build_model(&h, "src")), [moved("alpha"), moved("bravo")]);
     }
 
     #[test]
@@ -697,7 +817,43 @@ mod tests {
             c("move: a->b", vec![renamed("src/alpha.md", "src/bravo.md")]),
             c("move: b->a", vec![renamed("src/bravo.md", "src/alpha.md")]),
         ];
-        assert_eq!(retired_slugs(&build_model(&h, "src")), ["bravo"]);
+        assert_eq!(vacated_slugs(&build_model(&h, "src")), [("bravo".into(), Departure::Moved)]);
+    }
+
+    #[test]
+    fn deleted_id_is_never_reused() {
+        let h = [
+            c("create: willow", vec![added("src/willow.md")]),
+            c("delete: willow", vec![deleted("src/willow.md")]),
+            c("create: willow again", vec![added("src/willow.md")]),
+        ];
+        let m = build_model(&h, "src");
+        assert_eq!(m.by_slug("willow").unwrap().id, 2);
+        assert!(m.by_id(1).is_none());
+        assert_eq!(m.by_id_ever(1).unwrap().deleted.as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert!(check(&h, "src").is_empty());
+    }
+
+    #[test]
+    fn deleting_outside_delete_flagged() {
+        let h = [
+            c("create: willow", vec![added("src/willow.md")]),
+            c("update: tidy", vec![deleted("src/willow.md")]),
+        ];
+        let v = check(&h, "src");
+        assert!(matches!(v.as_slice(), [Violation::DeleteOutsideDelete { path, .. }] if path == "src/willow.md"));
+    }
+
+    #[test]
+    fn latest_departure_names_the_tombstone() {
+        // `alpha` is moved away from, reclaimed by a second article, then deleted.
+        let h = [
+            c("create: a", vec![added("src/alpha.md")]),
+            c("move: a->b", vec![renamed("src/alpha.md", "src/bravo.md")]),
+            c("create: a again", vec![added("src/alpha.md")]),
+            c("delete: a again", vec![deleted("src/alpha.md")]),
+        ];
+        assert_eq!(vacated_slugs(&build_model(&h, "src")), [("alpha".into(), Departure::Deleted)]);
     }
 
     #[test]

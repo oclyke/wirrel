@@ -20,7 +20,7 @@ pub fn body(model: &Model, subject: &Subject, commit_body: &str, sha: &str, diff
     }
 
     for c in model.changes_in(sha) {
-        let Some(a) = model.by_id(c.article) else { continue };
+        let Some(a) = model.by_id_ever(c.article) else { continue };
         let title = a.title();
         let moved = match &c.kind {
             ChangeKind::Move { from, to } => slug_change(from, to),
@@ -28,7 +28,7 @@ pub fn body(model: &Model, subject: &Subject, commit_body: &str, sha: &str, diff
         };
         out.push_str(&format!(
             "<p>article: <a href=\"{}\">{}</a>{} · <a href=\"{}\">changes</a></p>\n",
-            routes::article(&a.slug),
+            a.href(),
             escape(&title),
             moved,
             routes::changes_for(a.id),

@@ -9,6 +9,7 @@ pub enum FileChange {
     Added(String),
     Modified(String),
     Renamed { from: String, to: String },
+    Deleted(String),
 }
 
 /// Lines a commit added to and deleted from one file, keyed by the path the
@@ -85,6 +86,11 @@ fn load_changes(repo: &Path, sha: &str) -> io::Result<Vec<FileChange>> {
                     changes.push(FileChange::Modified(p.to_string()));
                 }
             }
+            'D' => {
+                if let Some(p) = parts.next() {
+                    changes.push(FileChange::Deleted(p.to_string()));
+                }
+            }
             'R' | 'C' => {
                 let from = parts.next().unwrap_or("").to_string();
                 let to = parts.next().unwrap_or("").to_string();
@@ -137,6 +143,11 @@ fn load_stats(repo: &Path, sha: &str) -> io::Result<Vec<FileStat>> {
 pub fn tracked_files(repo: &Path) -> io::Result<Vec<String>> {
     let out = run(repo, &["ls-files", "-z"])?;
     Ok(out.split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
+}
+
+/// A file's contents as of `rev`; how a deleted article's last version is read.
+pub fn file_at(repo: &Path, rev: &str, path: &str) -> io::Result<String> {
+    run(repo, &["show", &format!("{rev}:{path}")])
 }
 
 /// The unified diff introduced by a commit (patch only, no commit header).

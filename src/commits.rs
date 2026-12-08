@@ -5,6 +5,7 @@ pub enum CommitKind {
     Create,
     Update,
     Move,
+    Delete,
     Meta,
 }
 
@@ -14,6 +15,7 @@ impl CommitKind {
             CommitKind::Create => "create",
             CommitKind::Update => "update",
             CommitKind::Move => "move",
+            CommitKind::Delete => "delete",
             CommitKind::Meta => "meta",
         }
     }
@@ -37,6 +39,7 @@ pub fn parse_subject(subject: &str) -> Result<Subject, ParseError> {
         "create" => CommitKind::Create,
         "update" => CommitKind::Update,
         "move" => CommitKind::Move,
+        "delete" => CommitKind::Delete,
         "meta" => CommitKind::Meta,
         other => return Err(ParseError(format!("unknown type {other:?}"))),
     };

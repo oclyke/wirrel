@@ -136,6 +136,32 @@ fn moved_article_leaves_a_tombstone() {
     assert!(missing.contains("no such article"));
 }
 
+/// Every address a deleted article held keeps answering, and links to it land
+/// on the notice rather than on nothing.
+#[test]
+fn deleted_article_leaves_its_addresses_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init(repo);
+    fs::write(repo.join("src/willow.md"), "---\ntitle: The Willow\n---\nbark\n").unwrap();
+    commit(repo, "create: willow");
+    fs::write(repo.join("src/oak.md"), "---\ntitle: Oak\n---\nsee [w](/id/1/)\n").unwrap();
+    commit(repo, "create: oak");
+    fs::remove_file(repo.join("src/willow.md")).unwrap();
+    commit(repo, "delete: willow");
+
+    let out = build(repo);
+    let read = |p: &str| fs::read_to_string(out.join(p)).unwrap();
+
+    assert!(read("article/willow/index.html").contains("this article has been deleted"));
+    let notice = read("articles/by-id/1/index.html");
+    assert!(notice.contains("The Willow has been deleted"));
+    assert!(notice.contains("href=\"/changes/by-id/1/\""));
+    assert!(read("changes/by-id/1/index.html").contains("<b>delete</b>"));
+    assert!(read("article/oak/index.html").contains("href=\"/articles/by-id/1/\""));
+    assert!(read("articles/by-id/index.html").contains("<s>The Willow</s>"));
+}
+
 #[test]
 fn builds_change_page_with_diff() {
     let dir = tempfile::tempdir().unwrap();

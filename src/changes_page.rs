@@ -9,12 +9,13 @@ pub fn body(model: &Model, a: &Article) -> String {
     let mut out = format!(
         "<h1>changes: {}</h1>\n\
          <p><a href=\"{}\">the article</a> \
-         <small>id {} · created {} · updated {}</small></p>\n<ul>\n",
+         <small>id {} · created {} · updated {}{}</small></p>\n<ul>\n",
         escape(&title),
-        routes::article(&a.slug),
+        a.href(),
         a.id,
         date(&a.created),
         date(&a.updated),
+        a.deleted.as_deref().map(|d| format!(" · deleted {}", date(d))).unwrap_or_default(),
     );
 
     let mut changes: Vec<_> = model.changes_for(a.id).collect();

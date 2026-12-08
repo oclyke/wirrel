@@ -8,7 +8,7 @@ use crossterm::{cursor, execute, queue, terminal};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use wirrel::commits::parse_subject;
-use wirrel::model::{self, Article, Model, Severity};
+use wirrel::model::{self, Article, Departure, Model, Severity};
 use wirrel::{
     articles_page, change_page, changelog_page, changes_page, frontmatter, git, gone_page,
     grammars, html, index_page, markdown, routes,
@@ -146,10 +146,21 @@ fn collect_violations(
 }
 
 /// The one place file-derived article state is filled in; everything else about
-/// an `Article` comes from the commit stream.
+/// an `Article` comes from the commit stream. A deleted article's file is gone
+/// from the tree, so its last committed version stands in.
 fn enrich_from_files(repo: &Path, model: &mut Model) {
     for a in &mut model.articles {
         if let Ok(content) = fs::read_to_string(repo.join(&a.path)) {
+            a.frontmatter = frontmatter::split(&content).0;
+        }
+    }
+    let deleted_in: Vec<Option<String>> = model
+        .deleted
+        .iter()
+        .map(|a| model.changes_for(a.id).last().map(|c| format!("{}^", c.sha)))
+        .collect();
+    for (a, rev) in model.deleted.iter_mut().zip(deleted_in) {
+        if let Some(Ok(content)) = rev.map(|rev| git::file_at(repo, &rev, &a.path)) {
             a.frontmatter = frontmatter::split(&content).0;
         }
     }
@@ -445,18 +456,37 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
         &changelog_page::body(&model),
     )?;
 
-    // Dead ends. A slug an article moved away from keeps a tombstone so the
-    // address stays honest without forwarding; `404.html` covers the rest.
-    let retired = model::retired_slugs(&model);
+    // Dead ends. A slug an article left keeps a tombstone so the address stays
+    // honest without forwarding, and a deleted article's id still answers;
+    // `404.html` covers the rest.
     let nav = html::nav_header();
-    for slug in &retired {
+    for a in &model.deleted {
+        write_page(
+            &shell,
+            out,
+            &routes::changes_for(a.id),
+            &format!("changes: {}", a.title()),
+            &changes_page::body(&model, a),
+        )?;
+        write_route(
+            out,
+            &routes::article_by_id(a.id),
+            &shell.dead_end_page(
+                &format!("{} has been deleted", a.title()),
+                &format!("{nav}{}", gone_page::deleted_id_body(a)),
+            ),
+        )?;
+    }
+    let vacated = model::vacated_slugs(&model);
+    for (slug, departure) in &vacated {
+        let (title, body) = match departure {
+            Departure::Moved => ("this article has moved", gone_page::moved_body()),
+            Departure::Deleted => ("this article has been deleted", gone_page::deleted_body()),
+        };
         write_route(
             out,
             &routes::article(slug),
-            &shell.dead_end_page(
-                "this article has moved",
-                &format!("{nav}{}", gone_page::moved_body()),
-            ),
+            &shell.dead_end_page(title, &format!("{nav}{body}")),
         )?;
     }
     fs::write(
@@ -484,10 +514,11 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
     }
 
     println!(
-        "built {} articles + index + listings + changelog + {} change pages + {} tombstones -> {}",
+        "built {} articles ({} deleted) + index + listings + changelog + {} change pages + {} tombstones -> {}",
         model.articles.len(),
+        model.deleted.len(),
         changes,
-        retired.len(),
+        vacated.len(),
         out.display()
     );
     Ok(())
@@ -565,6 +596,7 @@ mod tests {
             created: "2026-01-01T00:00:00Z".into(),
             updated: "2026-01-01T00:00:00Z".into(),
             past_slugs: Vec::new(),
+            deleted: None,
             frontmatter: Frontmatter { title: Some(title.into()) },
         }
     }

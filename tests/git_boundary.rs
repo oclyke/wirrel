@@ -52,6 +52,16 @@ fn loads_and_parses_history() {
         commits[1].stats,
         [wirrel::git::FileStat { path: "src/oak.md".into(), added: 1, deleted: 1 }]
     );
+
+    git(repo, &["rm", "-q", "src/oak.md"]);
+    git(repo, &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "delete: oak"]);
+    let commits = wirrel::git::load(repo).unwrap();
+    assert!(matches!(
+        commits[2].changed.as_slice(),
+        [wirrel::git::FileChange::Deleted(p)] if p == "src/oak.md"
+    ));
+    let last = wirrel::git::file_at(repo, &format!("{}^", commits[2].sha), "src/oak.md").unwrap();
+    assert!(last.starts_with("# oak"));
 }
 
 #[test]
