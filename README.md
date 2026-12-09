@@ -128,6 +128,33 @@ one number); the notes are an `<ol>` in `<section class="footnotes">`, after an
 `<hr>`, each `<li id="fn-name">` ending in a `.footnote-backref` link per
 reference. None of it needs `wirrel.css`; the look is the stylesheet's.
 
+## Math
+
+Math uses GitHub's syntax, so the article source renders the same there:
+LaTeX in a code span wrapped in dollars is inline, and a `math` fence is a
+block.
+
+````markdown
+Pythagoras: $`a^2 + b^2 = c^2`$
+
+```math
+\int_0^1 x\,dx = \frac{1}{2}
+```
+````
+
+Only a `$` touching a code span opens math, so a bare `$` is always a dollar
+sign (`$5-$10` stays prose), and the LaTeX, being code, is never read as
+markdown: `_`, `*`, and `\\` reach it intact.
+
+It is typeset to MathML at build time by
+[pulldown-latex](https://github.com/carloskiki/pulldown-latex), so pages need
+no script: browsers draw `<math>` natively. Each equation carries its source as
+an `application/x-tex` annotation. Malformed LaTeX renders as an inline
+`<merror>` showing the problem and `check` warns about it; it never fails the
+build. A `math` fence is never a code block — to show LaTeX source, label the
+fence `latex`. A site wanting a dedicated math font sets it on `math` in its
+stylesheet.
+
 ## Syntax highlighting
 
 Fenced code is highlighted at build time with
@@ -187,6 +214,7 @@ Once any grammar loads, `check` warns about fence languages none covers.
   touches one article; a `delete:` removes one article and touches no other;
   a `meta:` changes no article; only a `delete:` removes one), dangling
   `/id/N/` links, links to deleted articles (a warning; they still resolve),
+  malformed LaTeX (a warning; it renders as an error),
   missing titles (no frontmatter `title`; the slug stands in),
   non-markdown files under the article root, and an `assets/wirrel.css` the
   build would overwrite.

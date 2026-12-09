@@ -133,6 +133,7 @@ pub enum Violation {
     LinkToDeletedArticle { path: String, id: Id },
     MissingTitle { path: String },
     UnknownLanguage { path: String, lang: String },
+    MalformedMath { path: String, tex: String, error: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +152,8 @@ impl Violation {
             | Violation::LinkToDeletedArticle { .. }
             | Violation::NonMarkdownInRoot { .. }
             | Violation::ReservedAssetName { .. }
-            | Violation::UnknownLanguage { .. } => Severity::Warning,
+            | Violation::UnknownLanguage { .. }
+            | Violation::MalformedMath { .. } => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -218,6 +220,9 @@ impl Violation {
             Violation::UnknownLanguage { path, lang } => {
                 format!("{path}: no grammar for code block language `{lang}`; it renders plain")
             }
+            Violation::MalformedMath { path, tex, error } => {
+                format!("{path}: math `{tex}` doesn't parse ({error}); it renders as an error")
+            }
         }
     }
 }
@@ -263,8 +268,8 @@ pub fn check_assets(assets: &str, files: &[String]) -> Vec<Violation> {
         .collect()
 }
 
-/// Content checks for one article file: missing title, dangling id links, and
-/// code block languages no grammar covers. That last only once there are
+/// Content checks for one article file: missing title, dangling id links,
+/// malformed math, and code block languages no grammar covers. That last only once there are
 /// grammars at all, so a site without highlighting isn't nagged about it.
 pub fn check_content(
     model: &Model,
@@ -288,6 +293,10 @@ pub fn check_content(
             None => violations.push(Violation::DanglingIdLink { path, id }),
         }
     }
+
+    violations.extend(crate::markdown::math_errors(content).into_iter().map(|(tex, error)| {
+        Violation::MalformedMath { path: path.to_string(), tex, error }
+    }));
 
     if !grammars.is_empty() {
         violations.extend(
@@ -867,7 +876,7 @@ mod tests {
     #[test]
     fn unknown_fence_languages_warn_only_once_grammars_exist() {
         let m = Model::default();
-        let md = "```json\n1\n```\n```yaml copy\na: 1\n```\n";
+        let md = "```json\n1\n```\n```yaml copy\na: 1\n```\n```math\nx\n```\n";
         let unknown = |g: &Grammars| -> Vec<String> {
             check_content(&m, "a.md", md, g)
                 .into_iter()
@@ -879,6 +888,21 @@ mod tests {
         };
         assert_eq!(unknown(&crate::highlight::json(None)), ["yaml"]);
         assert!(unknown(&Grammars::default()).is_empty());
+    }
+
+    #[test]
+    fn malformed_math_warns_with_its_source() {
+        let md = "$`x`$ and $`\\nope{x}`$\n\n```math\n\\frac{a}\n```\n";
+        let v = check_content(&Model::default(), "a.md", md, &Grammars::default());
+        let bad: Vec<_> = v
+            .iter()
+            .filter_map(|x| match x {
+                Violation::MalformedMath { tex, .. } => Some(tex.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bad, ["\\nope{x}", "\\frac{a}"]);
+        assert!(v.iter().all(|x| x.severity() == Severity::Warning), "{v:?}");
     }
 
     #[test]
