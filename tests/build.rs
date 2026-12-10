@@ -58,6 +58,8 @@ fn builds_nested_articles() {
     let out = build(repo);
     assert!(out.join("article/parent/index.html").is_file());
     assert!(out.join("article/folder/article/index.html").is_file());
+    let sidebar = fs::read_to_string(out.join("sidebar.html")).unwrap();
+    assert!(sidebar.contains("<a href=\"/article/folder/article/\""), "{sidebar}");
 
     // /id/1/ hydrates to the parent index's route.
     let article = fs::read_to_string(out.join("article/folder/article/index.html")).unwrap();
@@ -127,7 +129,7 @@ fn article_slugs_cannot_claim_a_generated_address() {
     root.sort();
     assert_eq!(
         root,
-        ["404.html", "article", "articles", "assets", "changelog", "changes", "index.html"]
+        ["404.html", "article", "articles", "assets", "changelog", "changes", "index.html", "sidebar.html"]
     );
 }
 
@@ -222,7 +224,7 @@ fn builds_change_page_with_diff() {
 /// The article header offers a way into its own history, and every hop from
 /// there resolves.
 #[test]
-fn article_links_to_its_changes_and_on_to_each_commit() {
+fn article_history_lists_each_commit() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     init(repo);
@@ -235,8 +237,9 @@ fn article_links_to_its_changes_and_on_to_each_commit() {
 
     let out = build(repo);
 
-    let article = fs::read_to_string(out.join("article/choosing-direction/index.html")).unwrap();
-    assert!(article.contains("href=\"/changes/by-id/1/\">changes</a>"));
+    // The way to an article's history is its icon in the file tree.
+    let sidebar = fs::read_to_string(out.join("sidebar.html")).unwrap();
+    assert!(sidebar.contains("<a class=\"history\" href=\"/changes/by-id/1/\""), "{sidebar}");
 
     // All three operations are listed, each linking to its own commit page.
     let changes = fs::read_to_string(out.join("changes/by-id/1/index.html")).unwrap();
@@ -257,7 +260,7 @@ fn article_links_to_its_changes_and_on_to_each_commit() {
 
 /// Every page but the index itself carries a header that leads back to it.
 #[test]
-fn every_page_but_the_index_links_back_to_it() {
+fn every_page_opens_with_the_top_bar() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     init(repo);
@@ -267,7 +270,7 @@ fn every_page_but_the_index_links_back_to_it() {
     commit(repo, "move: rename");
 
     let out = build(repo);
-    let header = "<header><a href=\"/\">index</a>";
+    let header = "<body>\n<header class=\"topbar\"><a href=\"/\">index</a>";
 
     let sha = fs::read_dir(out.join("changes/by-sha")).unwrap().next().unwrap().unwrap();
     let pages = [
@@ -278,14 +281,12 @@ fn every_page_but_the_index_links_back_to_it() {
         out.join("articles/by-id/index.html"),
         out.join("article/direction/index.html"),
         out.join("404.html"),
+        out.join("index.html"),
     ];
     for page in pages {
         let html = fs::read_to_string(&page).unwrap();
-        assert!(html.contains(header), "no header on {}", page.display());
+        assert!(html.contains(header), "no top bar on {}", page.display());
     }
-
-    let index = fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(!index.contains("<header>"));
 }
 
 /// The default layout: articles and assets as siblings under the repo root,

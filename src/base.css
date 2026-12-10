@@ -3,8 +3,10 @@
  * Written to `assets/wirrel.css` on every build and linked from every page
  * ahead of the site's own `style.css`, so a custom stylesheet overrides any of
  * this by cascade without having to carry it. `.diff` tells an addition from a
- * deletion on commit pages; `.tree` and `.stream` set the article tree and
- * the change stream in monospace, like the files and commits they list;
+ * deletion on commit pages; `.topbar` and `.sidebar` pin the way home and the
+ * file browser around the page; `.tree` and `.stream` set the file tree and
+ * the change stream in monospace, like the files and commits they list; the
+ * index's `.recent` and `.files` trade places as the sidebar comes and goes;
  * `.copyable` lays the copy button out beside a flagged code block; the `ts-`
  * classes colour highlighted code.
  */
@@ -26,6 +28,130 @@
 .diff .file {
   color: #57606a;
   font-weight: bold;
+}
+
+/* The top bar: the site-wide pages (the index, the changelog, the id listing)
+ * across the top of every page, in a row from the left. The page makes room
+ * by padding the root, and anchors land below it. It takes
+ * the body's background, so content scrolling beneath it stays hidden. */
+:root {
+  --topbar-height: 2.5rem;
+  --sidebar-size: clamp(10rem, var(--sidebar-width, 16rem), 50vw);
+}
+html:has(> body > .topbar) {
+  padding-top: var(--topbar-height);
+  scroll-padding-top: var(--topbar-height);
+}
+.topbar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 1;
+  box-sizing: border-box;
+  height: var(--topbar-height);
+  margin: 0;
+  padding: 0 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1rem;
+  background: inherit;
+  border-bottom: 1px solid #d0d7de;
+}
+
+/* The sidebar: the site's files beside the page, under the top bar. Shown
+ * only when the script, finding room, puts `has-sidebar` on the root; the
+ * page then makes room by padding the root, not by restyling the body, so a
+ * site's own body rules (a centred measure, say) carry on unchanged in what's
+ * left. Its width is `--sidebar-width`: 16rem unless a site's sheet sets
+ * another on `:root`, or a reader drags the handle on its edge. Clamped, so a
+ * narrowed window never loses the page to it. */
+.sidebar,
+.sidebar-handle {
+  display: none;
+}
+.has-sidebar {
+  padding-left: var(--sidebar-size);
+}
+.has-sidebar .sidebar {
+  display: block;
+  position: fixed;
+  top: var(--topbar-height);
+  bottom: 0;
+  left: 0;
+  width: var(--sidebar-size);
+  box-sizing: border-box;
+  padding: 1rem;
+  overflow-y: auto;
+  border-right: 1px solid #d0d7de;
+}
+.has-sidebar .sidebar-handle {
+  display: block;
+  position: fixed;
+  top: var(--topbar-height);
+  bottom: 0;
+  left: calc(var(--sidebar-size) - 3px);
+  z-index: 1;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-handle:hover,
+.sidebar-handle:focus-visible,
+.sidebar-handle[data-dragging] {
+  outline: none;
+  background: #d0d7de;
+}
+
+/* The index. Beside a sidebar the recent changes fill the page and scroll in
+ * place, and the files are the sidebar's; otherwise only the latest five
+ * changes show, and the files follow. */
+.has-sidebar body:has(> .recent) {
+  box-sizing: border-box;
+  height: calc(100dvh - var(--topbar-height));
+  margin-block: 0;
+  display: flex;
+  flex-direction: column;
+}
+.has-sidebar body > .recent {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.has-sidebar .files {
+  display: none;
+}
+html:not(.has-sidebar) .recent li:nth-child(n + 6) {
+  display: none;
+}
+
+/* The page being shown, wherever the tree lists it: by name, or by its
+ * article's history icon. */
+.tree [aria-current="page"],
+.tree .file:has(> .history[aria-current="page"]) > a:first-child {
+  font-weight: bold;
+}
+
+/* An article's history icon, at the far end of its row: faint until the row
+ * is hovered, and plainly there on a touch screen, which can't hover. */
+.tree .history {
+  flex: none;
+  align-self: center;
+  width: 1em;
+  height: 1em;
+  margin-left: auto;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/%3E%3Cpath d='M3 3v5h5'/%3E%3Cpath d='M12 7v5l4 2'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: 0.35;
+}
+.tree .file:hover .history,
+.tree .history:focus-visible,
+.tree .history[aria-current="page"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .tree .history {
+    opacity: 0.7;
+  }
 }
 
 /* The article tree, laid out like an editor's explorer: directories first,

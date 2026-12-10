@@ -1,6 +1,5 @@
 //! Small HTML helpers shared by the rendered pages.
 
-use crate::model::Id;
 use crate::routes;
 
 /// The rules the generated HTML depends on, written to the assets directory on
@@ -11,7 +10,7 @@ pub const BASE_STYLESHEET: &str = include_str!("base.css");
 /// supplies none of its own.
 pub const DEFAULT_STYLESHEET: &str = include_str!("default.css");
 
-const SCRIPT: &str = include_str!("copy.js");
+const SCRIPT: &str = concat!(include_str!("copy.js"), include_str!("sidebar.js"));
 
 /// What every page's `<head>` carries beyond its title: at present, only an
 /// optional favicon. Absolute, since the icon may live on another host.
@@ -53,9 +52,10 @@ impl Shell {
              {head}\
              <title>{title}</title>\n\
              </head>\n\
-             <body>\n{body}{tail}</body>\n\
+             <body>\n{chrome}{body}{tail}</body>\n\
              </html>\n",
             head = self.head_common(),
+            chrome = chrome(),
             tail = tail()
         )
     }
@@ -72,9 +72,10 @@ impl Shell {
              <meta name=\"robots\" content=\"noindex\">\n\
              <title>{title}</title>\n\
              </head>\n\
-             <body>\n{body}{tail}</body>\n\
+             <body>\n{chrome}{body}{tail}</body>\n\
              </html>\n",
             head = self.head_common(),
+            chrome = chrome(),
             tail = tail()
         )
     }
@@ -102,6 +103,22 @@ impl Shell {
             tail = tail()
         )
     }
+}
+
+/// What every browsable page opens with: a bar across the top holding the
+/// site-wide pages, then the sidebar, empty until the script fills it from
+/// the shared fragment where the screen has room for it. The stub pages go
+/// without: they're gone before anyone could browse.
+fn chrome() -> String {
+    format!(
+        "<header class=\"topbar\"><a href=\"{}\">index</a><a href=\"{}\">changelog</a>\
+         <a href=\"{}\">by id</a></header>\n\
+         <nav class=\"sidebar\" aria-label=\"files\" data-src=\"{}\"></nav>\n",
+        routes::index(),
+        routes::changelog(),
+        routes::articles_by_id(),
+        routes::sidebar()
+    )
 }
 
 /// The script every shell ends its body with. Last, so it never holds up
@@ -138,19 +155,10 @@ fn slug_text(slug: &str) -> String {
     }
 }
 
-/// The way back from every generated page but the index itself.
-pub fn nav_header() -> String {
-    format!("<header><a href=\"{}\">index</a></header>\n", routes::index())
-}
-
-/// Per-article metadata header: ways back to the index and to the article's own
-/// change history, plus creation and last-updated dates.
-pub fn meta_header(id: Id, created: &str, updated: &str) -> String {
+/// An article's dates, under the top bar.
+pub fn meta_header(created: &str, updated: &str) -> String {
     format!(
-        "<header><a href=\"{}\">index</a> · <a href=\"{}\">changes</a> \
-         <small>created {} · updated {}</small></header>\n",
-        routes::index(),
-        routes::changes_for(id),
+        "<header><small>created {} · updated {}</small></header>\n",
         date(created),
         date(updated)
     )
@@ -192,6 +200,17 @@ mod tests {
     }
 
     #[test]
+    fn browsable_shells_open_with_the_top_bar_and_sidebar_and_the_stub_does_not() {
+        let [page, dead_end, stub] = shells(&Shell::default());
+        let chrome = "<body>\n<header class=\"topbar\"><a href=\"/\">index</a>\
+                      <a href=\"/changelog/\">changelog</a><a href=\"/articles/by-id/\">by id</a></header>\n\
+                      <nav class=\"sidebar\" aria-label=\"files\" data-src=\"/sidebar.html\"></nav>\n";
+        assert!(page.contains(chrome), "{page}");
+        assert!(dead_end.contains(chrome), "{dead_end}");
+        assert!(!stub.contains("<header") && !stub.contains("<nav"), "{stub}");
+    }
+
+    #[test]
     fn stub_points_at_its_target() {
         let html = Shell::default().stub_page("id 3", "/article/willow/");
         assert!(html.contains("url=/article/willow/"));
@@ -200,16 +219,8 @@ mod tests {
     }
 
     #[test]
-    fn nav_header_links_index() {
-        assert_eq!(nav_header(), "<header><a href=\"/\">index</a></header>\n");
-    }
-
-    #[test]
-    fn header_links_index_and_changes_and_shows_dates() {
-        let h = meta_header(3, "2026-01-02T00:00:00Z", "2026-03-04T12:00:00Z");
-        assert!(h.contains("href=\"/\">index</a>"));
-        assert!(h.contains("href=\"/changes/by-id/3/\">changes</a>"));
-        assert!(h.contains("created 2026-01-02"));
-        assert!(h.contains("updated 2026-03-04"));
+    fn article_header_shows_dates() {
+        let h = meta_header("2026-01-02T00:00:00Z", "2026-03-04T12:00:00Z");
+        assert_eq!(h, "<header><small>created 2026-01-02 · updated 2026-03-04</small></header>\n");
     }
 }

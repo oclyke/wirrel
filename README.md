@@ -29,7 +29,7 @@ still builds; moving the inner article out fixes it.
 
 | address | what |
 | --- | --- |
-| `/` | the index: recent changes, the article tree, and the way in to the rest |
+| `/` | the index: recent changes |
 | `/article/<slug>/` | an article, or a tombstone at a slug one moved away from or was deleted at |
 | `/articles/by-id/` | every article, id order; deleted ones struck through |
 | `/articles/by-id/<n>/` | the id permalink; a stub pointing at the article, or a deletion notice |
@@ -37,6 +37,7 @@ still builds; moving the inner article out fixes it.
 | `/changes/by-id/<n>/` | one article's history |
 | `/changes/by-sha/<sha>/` | one commit: its description and diff |
 | `/assets/…` | site assets, `wirrel.css` and `style.css` among them |
+| `/sidebar.html` | the sidebar's file tree, fetched by every page |
 | `/404.html` | everything else |
 
 A free-form slug appears in exactly one place — the tail of `/article/` — and
@@ -72,8 +73,9 @@ check — that check is about stray files among the articles.
 
 Every page links two stylesheets there, in order: `wirrel.css`, then the site's
 `style.css`. The first is wirrel's own, written on every build. It carries only
-the rules the generated HTML depends on — the `.diff` colors on commit pages and
-the copy button's placement on `.copyable` code blocks — and the site's sheet,
+the rules the generated HTML depends on — the `.diff` colors on commit pages,
+the copy button's placement on `.copyable` code blocks, and the sidebar's
+layout — and the site's sheet,
 loading after it, overrides any of them by cascade. A repo with no `style.css`
 gets a small default. `wirrel.css` is reserved: a repo asset by that name is
 overwritten on build, and `wirrel check` warns about one.
@@ -94,6 +96,42 @@ changelog, and `wirrel link`. Without one, the slug (from the file path) stands
 in. It is not content: the article body renders exactly as written, with no
 heading injected, and headings in the body are never read as the title.
 Unrecognized keys are ignored.
+
+## Top bar and sidebar
+
+Every page but the id-permalink stubs opens with a top bar, fixed across the
+top, holding the site-wide pages: the index, the changelog, and the id
+listing. It takes the body's background, so content scrolling beneath it
+stays hidden, and anchors land below it.
+
+Under it, where the screen is at least `50rem` wide, is a file browser like an
+editor's explorer: every article, as the files and folders it is.
+
+Folders come first, each a native `<details>`; files are named for the file,
+not the title. Each article carries a history icon at the end of its row,
+linking its changes page — the one way there. Folders start shut, and the
+way down to the page being shown opens, its link marked
+`aria-current="page"`; on a history page that's the article's icon, and the
+article's name is set bold with it.
+
+The tree is written once, to `/sidebar.html`, and the script at the end of each
+page fetches it into an empty `<nav class="sidebar">`, so a page's weight
+doesn't grow with the site. Once there's room the script puts `has-sidebar` on
+`<html>`, and `wirrel.css` pins the sidebar along the left edge, making room by
+padding `<html>` rather than restyling `<body>`, so a site's own body rules,
+such as a centred measure, still apply to what's left.
+
+Its width is `--sidebar-width`, 16rem unless the site's stylesheet sets another
+on `:root`. A reader resizes it by dragging its right edge, or by focusing the
+edge and pressing the arrow keys (with shift for bigger steps); a double click
+resets it. The width is kept in `localStorage`, so it holds across pages and
+visits, and it is clamped between 10rem and half the window.
+
+On a narrower screen there is no sidebar, nor without script or where the fetch
+fails (a page opened from disk, say). The index stands in: it lists the 50
+latest changes and then the whole tree, unfolded, as a `.files` section. Beside
+a sidebar the changes fill the viewport and scroll in place and the `.files`
+section is hidden; without one only the latest five changes show.
 
 ## Code blocks
 
@@ -228,8 +266,8 @@ Once any grammar loads, `check` warns about fence languages none covers.
   build would overwrite.
 - `wirrel link <query>` — interactive fuzzy finder; prints the `/id/N/` link.
 - `wirrel build --out dist` — render the site content: article pages (each with a
-  created/updated header linking its changes), the index (with the article
-  tree), the id listing, the changelog, a change list and id-permalink stub per article, a diff page per
+  created/updated header), the index, the sidebar, the id
+  listing, the changelog, a change list and id-permalink stub per article, a diff page per
   commit, the assets, a tombstone at every vacated slug, a notice at every
   deleted id, and a `404.html`.
 - `wirrel redirects` — print the id permalink map as JSON on stdout, for a
@@ -304,12 +342,14 @@ whichever happened last.
 - `highlight.rs` — tree-sitter highlighting of code blocks with loaded grammars.
 - `html.rs` — shared page shell / escaping helpers.
 - `index_page.rs`, `articles_page.rs`, `changelog_page.rs`, `changes_page.rs`,
-  `change_page.rs` — the generated index, the article tree and id listing, the
-  changelog, one article's history, and the per-commit diff page.
+  `change_page.rs` — the generated index, the id listing, the changelog, one
+  article's history, and the per-commit diff page.
+- `sidebar.rs` — the sidebar's file tree.
 - `base.css` — the rules the generated pages depend on, written to
   `assets/wirrel.css` on every build.
 - `default.css` — the `style.css` written when the repo supplies none.
-- `copy.js` — the copy-button script inlined at the end of every page.
+- `copy.js`, `sidebar.js` — the copy button and the sidebar loader, inlined
+  together at the end of every page.
 - `gone_page.rs` — the dead ends: slug tombstones, deleted-id notices, and the
   404 body.
 

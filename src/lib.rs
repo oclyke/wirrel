@@ -13,3 +13,4 @@ pub mod index_page;
 pub mod markdown;
 pub mod model;
 pub mod routes;
+pub mod sidebar;

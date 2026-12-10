@@ -11,7 +11,7 @@ use wirrel::commits::parse_subject;
 use wirrel::model::{self, Article, Departure, Model, Severity};
 use wirrel::{
     articles_page, change_page, changelog_page, changes_page, frontmatter, git, gone_page,
-    grammars, html, index_page, markdown, routes,
+    grammars, html, index_page, markdown, routes, sidebar,
 };
 use wirrel::highlight::Grammars;
 use std::error::Error;
@@ -397,7 +397,7 @@ fn link_filtered(model: &Model, query: &str) {
 }
 
 /// How many recent events the index shows; the changelog is complete.
-const INDEX_RECENT: usize = 5;
+const INDEX_RECENT: usize = 50;
 
 fn cmd_redirects(cli: &Cli) -> Result<(), Box<dyn Error>> {
     let (_, model) = load_valid_model(cli, &Grammars::default())?;
@@ -415,7 +415,7 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
 
     for a in &model.articles {
         let content = fs::read_to_string(cli.repo.join(&a.path))?;
-        let header = html::meta_header(a.id, &a.created, &a.updated);
+        let header = html::meta_header(&a.created, &a.updated);
         let rendered = markdown::render(&content, &model, &grammars);
         let title = a.title();
         let route = routes::article(&a.slug);
@@ -436,6 +436,7 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
         )?;
     }
 
+    fs::write(out.join(routes::SIDEBAR_FILE), sidebar::fragment(&model, false))?;
     write_route(
         out,
         &routes::index(),
@@ -459,7 +460,6 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
     // Dead ends. A slug an article left keeps a tombstone so the address stays
     // honest without forwarding, and a deleted article's id still answers;
     // `404.html` covers the rest.
-    let nav = html::nav_header();
     for a in &model.deleted {
         write_page(
             &shell,
@@ -473,7 +473,7 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
             &routes::article_by_id(a.id),
             &shell.dead_end_page(
                 &format!("{} has been deleted", a.title()),
-                &format!("{nav}{}", gone_page::deleted_id_body(a)),
+                &gone_page::deleted_id_body(a),
             ),
         )?;
     }
@@ -486,12 +486,12 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
         write_route(
             out,
             &routes::article(slug),
-            &shell.dead_end_page(title, &format!("{nav}{body}")),
+            &shell.dead_end_page(title, &body),
         )?;
     }
     fs::write(
         out.join("404.html"),
-        shell.dead_end_page("no such article", &format!("{nav}{}", gone_page::missing_body())),
+        shell.dead_end_page("no such article", &gone_page::missing_body()),
     )?;
 
     // A page per commit that touched an article, so every changelog row lands
@@ -568,8 +568,7 @@ fn write_page(
     title: &str,
     body: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let body = format!("{}{body}", html::nav_header());
-    write_route(out, route, &shell.page(title, &body))?;
+    write_route(out, route, &shell.page(title, body))?;
     Ok(())
 }
 

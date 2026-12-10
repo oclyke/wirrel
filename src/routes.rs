@@ -29,6 +29,14 @@ pub fn stylesheet() -> String {
     format!("/{ASSETS_DIR}/style.css")
 }
 
+/// The sidebar fragment every page fetches. A fixed name at the root, beside
+/// `404.html`, where no slug can reach.
+pub const SIDEBAR_FILE: &str = "sidebar.html";
+
+pub fn sidebar() -> String {
+    format!("/{SIDEBAR_FILE}")
+}
+
 pub fn index() -> String {
     "/".into()
 }
