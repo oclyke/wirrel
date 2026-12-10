@@ -127,6 +127,7 @@ pub enum Violation {
     DeleteOfUnknown { sha: String, path: String },
     DeleteOutsideDelete { sha: String, path: String },
     SlugCollision { slug: String, ids: (Id, Id) },
+    NestedArticle { path: String, parent: String },
     NonMarkdownInRoot { path: String },
     ReservedAssetName { path: String },
     DanglingIdLink { path: String, id: Id },
@@ -201,6 +202,12 @@ impl Violation {
             }
             Violation::SlugCollision { slug, ids } => {
                 format!("slug {slug:?} claimed by both id {} and id {}", ids.0, ids.1)
+            }
+            Violation::NestedArticle { path, parent } => {
+                format!(
+                    "{path} sits beneath article {parent}; an article can't have articles \
+                     beneath it, so move one of them"
+                )
             }
             Violation::NonMarkdownInRoot { path } => {
                 format!("{path}: non-markdown file under the article root")
@@ -554,7 +561,30 @@ fn fold(commits: &[RawCommit], root: &str) -> (Model, Vec<Violation>) {
     let (deleted, live) = model.articles.drain(..).partition(|a| a.deleted.is_some());
     model.articles = live;
     model.deleted = deleted;
+
+    // Judged on the tree as it stands, so history that once broke the rule
+    // builds once the present doesn't: a folder either organizes articles or
+    // is one, and no article's address is the prefix of another's.
+    for a in &model.articles {
+        for parent in &model.articles {
+            if is_beneath(&a.slug, &parent.slug) {
+                violations.push(Violation::NestedArticle {
+                    path: a.path.clone(),
+                    parent: parent.path.clone(),
+                });
+            }
+        }
+    }
     (model, violations)
+}
+
+/// Whether `slug` routes strictly beneath `parent`; every slug but the root's
+/// own is beneath the root's empty one.
+fn is_beneath(slug: &str, parent: &str) -> bool {
+    match slug.strip_prefix(parent) {
+        Some(rest) => !rest.is_empty() && (parent.is_empty() || rest.starts_with('/')),
+        None => false,
+    }
 }
 
 fn delete_article(
@@ -764,13 +794,31 @@ mod tests {
     fn nested_and_index_routing() {
         let h = [
             c("create: idx", vec![added("src/parent/index.md")]),
-            c("create: art", vec![added("src/parent/article.md")]),
+            c("create: art", vec![added("src/folder/article.md")]),
             c("create: flat", vec![added("src/willow.md")]),
         ];
         let m = build_model(&h, "src");
         assert_eq!(m.by_id(1).unwrap().slug, "parent");
-        assert_eq!(m.by_id(2).unwrap().slug, "parent/article");
+        assert_eq!(m.by_id(2).unwrap().slug, "folder/article");
         assert_eq!(m.by_id(3).unwrap().slug, "willow");
+        assert!(check(&h, "src").is_empty());
+    }
+
+    #[test]
+    fn nothing_may_sit_beneath_an_article() {
+        // Beneath a directory article, a single-file one, and the root's.
+        for parent in ["src/dir/index.md", "src/dir.md", "src/index.md"] {
+            let h = [
+                c("create: parent", vec![added(parent)]),
+                c("create: child", vec![added("src/dir/sub/child.md")]),
+            ];
+            let v = check(&h, "src");
+            assert!(
+                matches!(v.as_slice(), [Violation::NestedArticle { path, parent: p }]
+                    if path == "src/dir/sub/child.md" && p == parent),
+                "{parent}: {v:?}"
+            );
+        }
     }
 
     #[test]
@@ -946,16 +994,15 @@ mod tests {
 
     #[test]
     fn move_touching_multiple_articles_flagged() {
-        // `dir/index.md` (article `dir`) and `dir/child.md` (article `dir/child`)
-        // are two independent nested articles; a directory rename touches both.
+        // Renaming a folder touches every article in it.
         let h = [
-            c("create: idx", vec![added("src/dir/index.md")]),
-            c("create: child", vec![added("src/dir/child.md")]),
+            c("create: a", vec![added("src/dir/a.md")]),
+            c("create: b", vec![added("src/dir/b.md")]),
             c(
                 "move: reorg",
                 vec![
-                    renamed("src/dir/index.md", "src/moved/index.md"),
-                    renamed("src/dir/child.md", "src/moved/child.md"),
+                    renamed("src/dir/a.md", "src/moved/a.md"),
+                    renamed("src/dir/b.md", "src/moved/b.md"),
                 ],
             ),
         ];
@@ -966,9 +1013,9 @@ mod tests {
     #[test]
     fn move_of_single_nested_article_ok() {
         let h = [
-            c("create: idx", vec![added("src/dir/index.md")]),
-            c("create: child", vec![added("src/dir/child.md")]),
-            c("move: rename one", vec![renamed("src/dir/child.md", "src/dir/renamed.md")]),
+            c("create: a", vec![added("src/dir/a.md")]),
+            c("create: b", vec![added("src/dir/b.md")]),
+            c("move: rename one", vec![renamed("src/dir/b.md", "src/dir/renamed.md")]),
         ];
         let v = check(&h, "src");
         assert!(!v.iter().any(|x| matches!(x, Violation::MoveTouchesMultipleArticles { .. })));

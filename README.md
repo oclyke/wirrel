@@ -14,8 +14,16 @@ so a `create:` commit adds exactly one. Because the id is a permanent handle,
 links survive renames: source files reference articles by `/id/N/`, `build`
 renders pretty slug URLs, and `redirects` emits the id permalink map. Slugs are
 not permalinks — an address an article has moved away from gets a tombstone page
-saying so, without forwarding. Articles nest — `parent/index.md` is
-`/article/parent/`, `parent/other.md` is `/article/parent/other/`.
+saying so, without forwarding. Articles sit in folders — `games/skull.md` is
+`/article/games/skull/` — and a folder's `index.md` makes the folder itself an
+article, `/article/<folder>/`.
+
+Every folder is one or the other: a plain folder that organizes articles, or
+an article. Nothing sits beneath an article — not beneath a folder's
+`index.md`, not beneath `foo.md` beside a `foo/` folder, and not beneath a root
+`index.md` — so no article's address is ever the prefix of another's. `check`
+judges this on the tree as it stands, so history that once broke the rule
+still builds; moving the inner article out fixes it.
 
 ## Addresses
 
@@ -47,7 +55,7 @@ can serve a real one.
 
 An article's changes page is keyed by id rather than hung under the article, and
 has to be: `/article/<slug>/changes/` would be ambiguous with an article whose
-slug is `<slug>/changes`, and articles nest.
+slug is `<slug>/changes`, and a slug's tail is the author's to name.
 
 ## Assets
 
@@ -215,8 +223,8 @@ Once any grammar loads, `check` warns about fence languages none covers.
   a `meta:` changes no article; only a `delete:` removes one), dangling
   `/id/N/` links, links to deleted articles (a warning; they still resolve),
   malformed LaTeX (a warning; it renders as an error),
-  missing titles (no frontmatter `title`; the slug stands in),
-  non-markdown files under the article root, and an `assets/wirrel.css` the
+  missing titles (no frontmatter `title`; the slug stands in), articles
+  beneath another article, non-markdown files under the article root, and an `assets/wirrel.css` the
   build would overwrite.
 - `wirrel link <query>` — interactive fuzzy finder; prints the `/id/N/` link.
 - `wirrel build --out dist` — render the site content: article pages (each with a

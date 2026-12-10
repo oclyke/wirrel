@@ -47,24 +47,59 @@ fn builds_nested_articles() {
     let repo = dir.path();
     init(repo);
     fs::create_dir_all(repo.join("src/parent")).unwrap();
+    fs::create_dir_all(repo.join("src/folder")).unwrap();
 
-    // parent/index.md -> /article/parent/ ; parent/article.md -> /article/parent/article/
+    // parent/index.md -> /article/parent/ ; folder/article.md -> /article/folder/article/
     fs::write(repo.join("src/parent/index.md"), "# parent\n").unwrap();
     commit(repo, "create: parent index");
-    fs::write(repo.join("src/parent/article.md"), "# article\nsee [p](/id/1/)\n").unwrap();
+    fs::write(repo.join("src/folder/article.md"), "# article\nsee [p](/id/1/)\n").unwrap();
     commit(repo, "create: nested article");
 
     let out = build(repo);
     assert!(out.join("article/parent/index.html").is_file());
-    assert!(out.join("article/parent/article/index.html").is_file());
+    assert!(out.join("article/folder/article/index.html").is_file());
 
     // /id/1/ hydrates to the parent index's route.
-    let article = fs::read_to_string(out.join("article/parent/article/index.html")).unwrap();
+    let article = fs::read_to_string(out.join("article/folder/article/index.html")).unwrap();
     assert!(article.contains("href=\"/article/parent/\""));
 
     // The id permalink resolves without help from the host.
     let stub = fs::read_to_string(out.join("articles/by-id/1/index.html")).unwrap();
     assert!(stub.contains("url=/article/parent/"));
+}
+
+/// Nesting is judged on the tree as it stands: history that once broke the
+/// rule builds, provided the present doesn't.
+#[test]
+fn past_nesting_does_not_block_a_valid_present() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init(repo);
+    fs::create_dir_all(repo.join("src/parent")).unwrap();
+    fs::write(repo.join("src/parent/index.md"), "# parent\n").unwrap();
+    commit(repo, "create: parent");
+    fs::write(repo.join("src/parent/moved.md"), "# moved\n").unwrap();
+    commit(repo, "create: nested, later moved out");
+    fs::write(repo.join("src/parent/doomed.md"), "# doomed\n").unwrap();
+    commit(repo, "create: nested, later deleted");
+
+    // Nested twice over now: refused, naming the article it sits beneath.
+    let out = repo.join("dist");
+    let refused = wirrel(repo, &["build", "--out", out.to_str().unwrap()]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8(refused.stderr).unwrap();
+    assert!(stderr.contains("src/parent/moved.md sits beneath article src/parent/index.md"), "{stderr}");
+
+    fs::rename(repo.join("src/parent/moved.md"), repo.join("src/moved.md")).unwrap();
+    commit(repo, "move: out from under parent");
+    fs::remove_file(repo.join("src/parent/doomed.md")).unwrap();
+    commit(repo, "delete: doomed");
+
+    let check = wirrel(repo, &["check"]);
+    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+    let out = build(repo);
+    assert!(out.join("article/parent/index.html").is_file());
+    assert!(out.join("article/moved/index.html").is_file());
 }
 
 /// The point of the scheme: an article can be named for a generated address
