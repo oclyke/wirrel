@@ -78,9 +78,25 @@ pub fn id_permalink(id: Id) -> String {
     format!("/id/{id}/")
 }
 
-/// The file a route's page is written to: `<out>/<route>/index.html`.
+/// The page every other missing address gets. A fixed name at the root, where
+/// no slug can reach.
+pub const NOT_FOUND_FILE: &str = "404.html";
+
+pub fn not_found() -> String {
+    format!("/{NOT_FOUND_FILE}")
+}
+
+/// The file a route's page is written to, relative to the site root:
+/// `<route>/index.html`.
+pub fn file(route: &str) -> String {
+    match route.trim_matches('/') {
+        "" => "index.html".into(),
+        dir => format!("{dir}/index.html"),
+    }
+}
+
 pub fn out_path(out: &Path, route: &str) -> PathBuf {
-    out.join(route.trim_matches('/')).join("index.html")
+    out.join(file(route))
 }
 
 #[cfg(test)]

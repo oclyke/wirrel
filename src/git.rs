@@ -150,9 +150,10 @@ pub fn file_at(repo: &Path, rev: &str, path: &str) -> io::Result<String> {
     run(repo, &["show", &format!("{rev}:{path}")])
 }
 
-/// The unified diff introduced by a commit (patch only, no commit header).
+/// The unified diff introduced by a commit (patch only, no commit header),
+/// renames detected so a move shows only what changed.
 pub fn commit_diff(repo: &Path, sha: &str) -> io::Result<String> {
-    run(repo, &["diff-tree", "-p", "--no-commit-id", "-r", "--root", sha])
+    run(repo, &["diff-tree", "-p", "-M", "--no-commit-id", "-r", "--root", sha])
 }
 
 fn ensure_repo(repo: &Path) -> io::Result<()> {

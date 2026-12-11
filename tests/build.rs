@@ -393,3 +393,32 @@ fn title_comes_from_frontmatter_else_the_slug() {
     assert!(oak.contains("<title>oak</title>"));
     assert_eq!(oak.matches("<h1>").count(), 1, "{oak}");
 }
+
+#[test]
+fn verify_accepts_a_full_build_and_names_a_missing_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init(repo);
+    fs::write(repo.join("src/willow.md"), "---\ntitle: Willow\n---\nbends\n").unwrap();
+    commit(repo, "create: willow");
+    fs::rename(repo.join("src/willow.md"), repo.join("src/salix.md")).unwrap();
+    commit(repo, "move: salix");
+
+    let data = wirrel(repo, &["data"]);
+    assert!(data.status.success());
+    let site: serde_json::Value = serde_json::from_slice(&data.stdout).unwrap();
+    assert_eq!(site["articles"][0]["title"], "Willow");
+    assert!(site["articles"][0]["body_html"].as_str().unwrap().contains("bends"));
+    let moved = &site["commits"][1]["diff"][0];
+    assert_eq!((&moved["status"], &moved["old_path"], &moved["new_path"]), (&"renamed".into(), &"src/willow.md".into(), &"src/salix.md".into()));
+    assert!(site["pages"].as_array().unwrap().iter().any(|p| p["kind"] == "tombstone"));
+
+    let out = build(repo);
+    let verify = |out: &Path| wirrel(repo, &["verify", out.to_str().unwrap()]);
+    assert!(verify(&out).status.success());
+
+    fs::remove_file(out.join("article/willow/index.html")).unwrap();
+    let failed = verify(&out);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("article/willow/index.html"));
+}

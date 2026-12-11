@@ -272,6 +272,28 @@ Once any grammar loads, `check` warns about fence languages none covers.
   deleted id, and a `404.html`.
 - `wirrel redirects` — print the id permalink map as JSON on stdout, for a
   separate deploy tool to consume.
+- `wirrel data` — print the whole site as JSON on stdout, for a site's own
+  generator to lay out. Every URL comes resolved. Top-level keys:
+  - `format` — bumped when a field changes meaning or goes away.
+  - `articles`, `deleted` — id order: `id`, `slug`, `path`, `title`, `url`,
+    `id_url`, `changes_url`, `created`, `updated`, `deleted`, `past_slugs`,
+    and for live articles `body_html`, the rendered markdown.
+  - `changes` — what each commit did to each article, oldest first: `article`,
+    `sha`, `commit_url`, `date`, `description`, `kind` (`create`, `update`,
+    `move` with `from`/`to`, `delete` with `slug`), `added`, `deleted`.
+  - `commits` — each commit that touched an article, oldest first: `sha`,
+    `url`, `date`, `kind`, `description`, `body`, `articles`, and `diff`, a
+    list of files (`status`, `old_path`, `new_path`, `binary`, `header`) each
+    with `hunks` of `lines` (`kind` of `ctx`/`add`/`del`/`note`, `text`
+    without its prefix, `old`/`new` line numbers).
+  - `tree` — live articles by folder: `dir` nodes with `children`, `file`
+    nodes naming their `article` id.
+  - `pages` — every page the site must answer: `url`, `file` (where to write
+    it), `kind`, and what it's for (`article`, `to`, `slug`, `departure`,
+    `sha`).
+  - `redirects` — as `wirrel redirects`.
+- `wirrel verify <dir>` — check that a built site holds every page `data`
+  lists; names each one missing and fails if any is.
 
 Global flags: `--repo <path>` (default `.`), `--articles <dir>` (default
 `./articles`), `--assets <dir>` (default `./assets`), `--grammars <dir>`

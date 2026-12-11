@@ -55,6 +55,7 @@ pub struct Change {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ChangeKind {
     Create,
     Update,
@@ -338,7 +339,8 @@ pub fn plan_redirects(model: &Model) -> Vec<Redirect> {
 }
 
 /// How an article last left a slug.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Departure {
     Moved,
     Deleted,

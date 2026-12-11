@@ -7,13 +7,13 @@ use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternate
 use crossterm::{cursor, execute, queue, terminal};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
-use wirrel::commits::parse_subject;
 use wirrel::model::{self, Article, Departure, Model, Severity};
 use wirrel::{
     articles_page, change_page, changelog_page, changes_page, frontmatter, git, gone_page,
-    grammars, html, index_page, markdown, routes, sidebar,
+    grammars, html, index_page, markdown, routes, sidebar, view,
 };
 use wirrel::highlight::Grammars;
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
 use std::io::{IsTerminal, Write};
@@ -65,6 +65,12 @@ enum Commands {
     },
     /// Emit the redirect map (id permalinks) as JSON.
     Redirects,
+    /// Emit the whole site as JSON — articles with rendered bodies, changes,
+    /// commits with parsed diffs, the file tree, every page the site must
+    /// answer, and the redirect map — for a site's own generator to lay out.
+    Data,
+    /// Check that a built site holds every page `data` lists.
+    Verify { dir: PathBuf },
 }
 
 fn main() {
@@ -81,6 +87,8 @@ fn main() {
         Commands::Link { query } => cmd_link(&cli, query.as_deref()),
         Commands::Build { out } => cmd_build(&cli, out),
         Commands::Redirects => cmd_redirects(&cli),
+        Commands::Data => cmd_data(&cli),
+        Commands::Verify { dir } => cmd_verify(&cli, dir),
     };
     if let Err(e) = result {
         tracing::error!("{e}");
@@ -406,6 +414,38 @@ fn cmd_redirects(cli: &Cli) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn cmd_data(cli: &Cli) -> Result<(), Box<dyn Error>> {
+    let grammars = load_grammars(cli);
+    let (commits, model) = load_valid_model(cli, &grammars)?;
+    let mut sources = HashMap::new();
+    for a in &model.articles {
+        sources.insert(a.id, fs::read_to_string(cli.repo.join(&a.path))?);
+    }
+    let mut diffs = HashMap::new();
+    for (c, _) in view::with_pages(&model, &commits) {
+        diffs.insert(c.sha.clone(), git::commit_diff(&cli.repo, &c.sha)?);
+    }
+    let site = view::site(&model, &commits, &sources, &diffs, &grammars);
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &site)?;
+    writeln!(stdout)?;
+    Ok(())
+}
+
+fn cmd_verify(cli: &Cli, dir: &Path) -> Result<(), Box<dyn Error>> {
+    let (commits, model) = load_valid_model(cli, &Grammars::default())?;
+    let pages = view::pages(&model, &commits);
+    let missing: Vec<_> = pages.iter().filter(|p| !dir.join(&p.file).is_file()).collect();
+    for p in &missing {
+        tracing::error!("missing {} (for {})", p.file, p.url);
+    }
+    if !missing.is_empty() {
+        return Err(format!("{} of {} pages missing from {}", missing.len(), pages.len(), dir.display()).into());
+    }
+    println!("all {} pages present in {}", pages.len(), dir.display());
+    Ok(())
+}
+
 fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
     let grammars = load_grammars(cli);
     let (commits, model) = load_valid_model(cli, &grammars)?;
@@ -490,18 +530,14 @@ fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
         )?;
     }
     fs::write(
-        out.join("404.html"),
+        out.join(routes::NOT_FOUND_FILE),
         shell.dead_end_page("no such article", &gone_page::missing_body()),
     )?;
 
     // A page per commit that touched an article, so every changelog row lands
     // somewhere: creates and moves, not just updates.
     let mut changes = 0;
-    for c in &commits {
-        let Ok(subject) = parse_subject(&c.subject) else { continue };
-        if model.changes_in(&c.sha).next().is_none() {
-            continue;
-        }
+    for (c, subject) in view::with_pages(&model, &commits) {
         let diff = git::commit_diff(&cli.repo, &c.sha)?;
         write_page(
             &shell,
