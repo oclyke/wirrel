@@ -7,11 +7,8 @@ use crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternate
 use crossterm::{cursor, execute, queue, terminal};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
-use wirrel::model::{self, Article, Departure, Model, Severity};
-use wirrel::{
-    articles_page, change_page, changelog_page, changes_page, frontmatter, git, gone_page,
-    grammars, html, index_page, markdown, routes, sidebar, view,
-};
+use wirrel::model::{self, Article, Model, Severity};
+use wirrel::{demo, frontmatter, git, grammars, routes, view};
 use wirrel::highlight::Grammars;
 use std::collections::HashMap;
 use std::error::Error;
@@ -31,8 +28,9 @@ struct Cli {
     #[arg(long, env = "WIRREL_ARTICLES", default_value = "./articles", global = true)]
     articles: String,
 
-    /// Directory holding site assets, relative to the repo root. Its contents
-    /// are copied verbatim; where they land is the address scheme's business.
+    /// Directory holding site assets, relative to the repo root: exempt from
+    /// the article root's markdown-only rule, and copied to `/assets/` by
+    /// `demo`.
     #[arg(long, env = "WIRREL_ASSETS", default_value = "./assets", global = true)]
     assets: String,
 
@@ -40,11 +38,6 @@ struct Cli {
     /// language none of them covers renders plain.
     #[arg(long, env = "WIRREL_GRAMMARS", default_value = "./grammars", global = true)]
     grammars: String,
-
-    /// URL of the favicon every page links, if any. Absolute, so the icon can
-    /// live on a CDN; wirrel never copies it.
-    #[arg(long, env = "WIRREL_FAVICON", global = true)]
-    favicon: Option<String>,
 
     #[command(subcommand)]
     command: Commands,
@@ -58,19 +51,22 @@ enum Commands {
     Check,
     /// Fuzzy-find an article and print its markdown link.
     Link { query: Option<String> },
-    /// Render the static site content (HTML pages) into a directory.
-    Build {
-        #[arg(long, default_value = "dist")]
-        out: PathBuf,
-    },
     /// Emit the redirect map (id permalinks) as JSON.
     Redirects,
-    /// Emit the whole site as JSON — articles with rendered bodies, changes,
-    /// commits with parsed diffs, the file tree, every page the site must
-    /// answer, and the redirect map — for a site's own generator to lay out.
+    /// Emit the whole site as JSON, for a site's own generator to lay out.
+    ///
+    /// Articles with rendered bodies, changes, commits with parsed diffs, the
+    /// file tree, every page the site must answer, and the redirect map.
     Data,
     /// Check that a built site holds every page `data` lists.
     Verify { dir: PathBuf },
+    /// Build a plain toy site into a directory, to see wirrel work.
+    ///
+    /// A real site lays out `data` with a generator of its own.
+    Demo {
+        #[arg(long, default_value = "dist")]
+        out: PathBuf,
+    },
 }
 
 fn main() {
@@ -85,10 +81,10 @@ fn main() {
         Commands::Index => cmd_index(&cli),
         Commands::Check => cmd_check(&cli),
         Commands::Link { query } => cmd_link(&cli, query.as_deref()),
-        Commands::Build { out } => cmd_build(&cli, out),
         Commands::Redirects => cmd_redirects(&cli),
         Commands::Data => cmd_data(&cli),
         Commands::Verify { dir } => cmd_verify(&cli, dir),
+        Commands::Demo { out } => cmd_demo(&cli, out),
     };
     if let Err(e) = result {
         tracing::error!("{e}");
@@ -148,7 +144,6 @@ fn collect_violations(
     }
     if let Ok(files) = git::tracked_files(&cli.repo) {
         violations.extend(model::check_tracked_files(&cli.articles, &cli.assets, &files));
-        violations.extend(model::check_assets(&cli.assets, &files));
     }
     violations
 }
@@ -404,9 +399,6 @@ fn link_filtered(model: &Model, query: &str) {
     }
 }
 
-/// How many recent events the index shows; the changelog is complete.
-const INDEX_RECENT: usize = 50;
-
 fn cmd_redirects(cli: &Cli) -> Result<(), Box<dyn Error>> {
     let (_, model) = load_valid_model(cli, &Grammars::default())?;
     let redirects = model::plan_redirects(&model);
@@ -414,7 +406,9 @@ fn cmd_redirects(cli: &Cli) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn cmd_data(cli: &Cli) -> Result<(), Box<dyn Error>> {
+/// Everything `data` prints, read from the repo: the history, each live
+/// article's source, and each commit's diff.
+fn load_site(cli: &Cli) -> Result<view::Site, Box<dyn Error>> {
     let grammars = load_grammars(cli);
     let (commits, model) = load_valid_model(cli, &grammars)?;
     let mut sources = HashMap::new();
@@ -425,7 +419,11 @@ fn cmd_data(cli: &Cli) -> Result<(), Box<dyn Error>> {
     for (c, _) in view::with_pages(&model, &commits) {
         diffs.insert(c.sha.clone(), git::commit_diff(&cli.repo, &c.sha)?);
     }
-    let site = view::site(&model, &commits, &sources, &diffs, &grammars);
+    Ok(view::site(&model, &commits, &sources, &diffs, &grammars))
+}
+
+fn cmd_data(cli: &Cli) -> Result<(), Box<dyn Error>> {
+    let site = load_site(cli)?;
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &site)?;
     writeln!(stdout)?;
@@ -446,137 +444,6 @@ fn cmd_verify(cli: &Cli, dir: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn cmd_build(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
-    let grammars = load_grammars(cli);
-    let (commits, model) = load_valid_model(cli, &grammars)?;
-    let shell = html::Shell { favicon: cli.favicon.clone() };
-    fs::create_dir_all(out)?;
-    write_assets(&cli.repo.join(&cli.assets), out)?;
-
-    for a in &model.articles {
-        let content = fs::read_to_string(cli.repo.join(&a.path))?;
-        let header = html::meta_header(&a.created, &a.updated);
-        let rendered = markdown::render(&content, &model, &grammars);
-        let title = a.title();
-        let route = routes::article(&a.slug);
-        let body = format!("{header}{rendered}");
-        write_route(out, &route, &shell.page(&title, &body))?;
-
-        // The id is the permanent handle; the stub makes it resolve even where
-        // the redirect map can't be installed.
-        let by_id = routes::article_by_id(a.id);
-        write_route(out, &by_id, &shell.stub_page(&format!("id {}", a.id), &route))?;
-
-        write_page(
-            &shell,
-            out,
-            &routes::changes_for(a.id),
-            &format!("changes: {title}"),
-            &changes_page::body(&model, a),
-        )?;
-    }
-
-    fs::write(out.join(routes::SIDEBAR_FILE), sidebar::fragment(&model, false))?;
-    write_route(
-        out,
-        &routes::index(),
-        &shell.page("index", &index_page::body(&model, INDEX_RECENT)),
-    )?;
-    write_page(
-        &shell,
-        out,
-        &routes::articles_by_id(),
-        "articles by id",
-        &articles_page::by_id(&model),
-    )?;
-    write_page(
-        &shell,
-        out,
-        &routes::changelog(),
-        "changelog",
-        &changelog_page::body(&model),
-    )?;
-
-    // Dead ends. A slug an article left keeps a tombstone so the address stays
-    // honest without forwarding, and a deleted article's id still answers;
-    // `404.html` covers the rest.
-    for a in &model.deleted {
-        write_page(
-            &shell,
-            out,
-            &routes::changes_for(a.id),
-            &format!("changes: {}", a.title()),
-            &changes_page::body(&model, a),
-        )?;
-        write_route(
-            out,
-            &routes::article_by_id(a.id),
-            &shell.dead_end_page(
-                &format!("{} has been deleted", a.title()),
-                &gone_page::deleted_id_body(a),
-            ),
-        )?;
-    }
-    let vacated = model::vacated_slugs(&model);
-    for (slug, departure) in &vacated {
-        let (title, body) = match departure {
-            Departure::Moved => ("this article has moved", gone_page::moved_body()),
-            Departure::Deleted => ("this article has been deleted", gone_page::deleted_body()),
-        };
-        write_route(
-            out,
-            &routes::article(slug),
-            &shell.dead_end_page(title, &body),
-        )?;
-    }
-    fs::write(
-        out.join(routes::NOT_FOUND_FILE),
-        shell.dead_end_page("no such article", &gone_page::missing_body()),
-    )?;
-
-    // A page per commit that touched an article, so every changelog row lands
-    // somewhere: creates and moves, not just updates.
-    let mut changes = 0;
-    for (c, subject) in view::with_pages(&model, &commits) {
-        let diff = git::commit_diff(&cli.repo, &c.sha)?;
-        write_page(
-            &shell,
-            out,
-            &routes::change(&c.sha),
-            &format!("{}: {}", subject.kind.label(), subject.description),
-            &change_page::body(&model, &subject, &c.body, &c.sha, &diff),
-        )?;
-        changes += 1;
-    }
-
-    println!(
-        "built {} articles ({} deleted) + index + listings + changelog + {} change pages + {} tombstones -> {}",
-        model.articles.len(),
-        model.deleted.len(),
-        changes,
-        vacated.len(),
-        out.display()
-    );
-    Ok(())
-}
-
-/// Site assets: whatever the assets directory holds, verbatim, plus wirrel's
-/// base stylesheet, rewritten every build so it always matches the HTML. A
-/// `style.css` is supplied only when the repo has none, so the author's is
-/// never overwritten.
-fn write_assets(src: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
-    let dir = out.join(routes::ASSETS_DIR);
-    fs::create_dir_all(&dir)?;
-    copy_tree(src, &dir)?;
-    fs::write(dir.join(routes::BASE_STYLESHEET_FILE), html::BASE_STYLESHEET)?;
-
-    let stylesheet = dir.join("style.css");
-    if !stylesheet.exists() {
-        fs::write(stylesheet, html::DEFAULT_STYLESHEET)?;
-    }
-    Ok(())
-}
-
 fn copy_tree(src: &Path, dst: &Path) -> Result<(), Box<dyn Error>> {
     if !src.is_dir() {
         return Ok(());
@@ -594,26 +461,20 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Render a page into the shell, with the way back to the index, and write it
-/// at its route. The index itself and the articles (which carry their own
-/// header) bypass this.
-fn write_page(
-    shell: &html::Shell,
-    out: &Path,
-    route: &str,
-    title: &str,
-    body: &str,
-) -> Result<(), Box<dyn Error>> {
-    write_route(out, route, &shell.page(title, body))?;
-    Ok(())
-}
-
-fn write_route(out: &Path, route: &str, html: &str) -> Result<(), Box<dyn Error>> {
-    let path = routes::out_path(out, route);
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
+fn cmd_demo(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
+    let site = load_site(cli)?;
+    let pages = demo::pages(&site);
+    for (file, html) in &pages {
+        let path = out.join(file);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, html)?;
     }
-    fs::write(path, html)?;
+    let assets = out.join(routes::ASSETS_DIR);
+    fs::create_dir_all(&assets)?;
+    copy_tree(&cli.repo.join(&cli.assets), &assets)?;
+    println!("built {} pages -> {}", pages.len(), out.display());
     Ok(())
 }
 

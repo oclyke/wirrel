@@ -130,7 +130,6 @@ pub enum Violation {
     SlugCollision { slug: String, ids: (Id, Id) },
     NestedArticle { path: String, parent: String },
     NonMarkdownInRoot { path: String },
-    ReservedAssetName { path: String },
     DanglingIdLink { path: String, id: Id },
     LinkToDeletedArticle { path: String, id: Id },
     MissingTitle { path: String },
@@ -153,7 +152,6 @@ impl Violation {
             Violation::MissingTitle { .. }
             | Violation::LinkToDeletedArticle { .. }
             | Violation::NonMarkdownInRoot { .. }
-            | Violation::ReservedAssetName { .. }
             | Violation::UnknownLanguage { .. }
             | Violation::MalformedMath { .. } => Severity::Warning,
             _ => Severity::Error,
@@ -213,9 +211,6 @@ impl Violation {
             Violation::NonMarkdownInRoot { path } => {
                 format!("{path}: non-markdown file under the article root")
             }
-            Violation::ReservedAssetName { path } => {
-                format!("{path}: reserved for wirrel's base stylesheet; the build overwrites it")
-            }
             Violation::DanglingIdLink { path, id } => {
                 format!("{path}: link references nonexistent id {id}")
             }
@@ -262,17 +257,6 @@ pub fn check_tracked_files(root: &str, assets: &str, files: &[String]) -> Vec<Vi
         .filter(|f| f.starts_with(&prefix) && !f.ends_with(".md"))
         .filter(|f| assets.is_empty() || !f.starts_with(&assets))
         .map(|f| Violation::NonMarkdownInRoot { path: f.clone() })
-        .collect()
-}
-
-/// Lint the assets directory: wirrel writes its own stylesheet there under a
-/// fixed name on every build, so a repo file by that name is silently lost.
-pub fn check_assets(assets: &str, files: &[String]) -> Vec<Violation> {
-    let reserved = format!("{}{}", root_prefix(assets), crate::routes::BASE_STYLESHEET_FILE);
-    files
-        .iter()
-        .filter(|f| **f == reserved)
-        .map(|f| Violation::ReservedAssetName { path: f.clone() })
         .collect()
 }
 
@@ -1044,14 +1028,6 @@ mod tests {
         // Somewhere else entirely, and the exemption follows it.
         let files = vec!["static/logo.png".to_string()];
         assert!(check_tracked_files(".", "./static", &files).is_empty());
-    }
-
-    #[test]
-    fn a_repo_asset_named_like_the_base_stylesheet_is_flagged() {
-        let files = vec!["assets/style.css".to_string(), "assets/wirrel.css".to_string()];
-        let v = check_assets("./assets", &files);
-        assert!(matches!(v.as_slice(), [Violation::ReservedAssetName { path }] if path == "assets/wirrel.css"));
-        assert!(check_assets("./static", &files).is_empty());
     }
 
     #[test]

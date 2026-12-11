@@ -1,7 +1,9 @@
 # wirrel
 
-Tool for compiling the [gnostinomicon](https://notes.oclyke.dev) — a
-body of notes managed as a git history of conventional commits.
+Tool behind the [gnostinomicon](https://notes.oclyke.dev) — a body of notes
+managed as a git history of conventional commits. wirrel reads that history and
+hands a site generator everything it needs to publish it; the generator decides
+what the pages look like.
 
 I designed this tool to solve a big problem for myself; the fear of publishing in-progress work.
 
@@ -11,8 +13,8 @@ Each `create:` commit assigns an article a stable numeric id (its create-order);
 `update:` and `move:` commits evolve it, and a `delete:` commit retires it for
 good — its id is never reassigned. An article is exactly one markdown file,
 so a `create:` commit adds exactly one. Because the id is a permanent handle,
-links survive renames: source files reference articles by `/id/N/`, `build`
-renders pretty slug URLs, and `redirects` emits the id permalink map. Slugs are
+links survive renames: source files reference articles by `/id/N/`, `data`
+resolves them to pretty slug URLs, and `redirects` emits the id permalink map. Slugs are
 not permalinks — an address an article has moved away from gets a tombstone page
 saying so, without forwarding. Articles sit in folders — `games/skull.md` is
 `/article/games/skull/` — and a folder's `index.md` makes the folder itself an
@@ -25,19 +27,52 @@ an article. Nothing sits beneath an article — not beneath a folder's
 judges this on the tree as it stands, so history that once broke the rule
 still builds; moving the inner article out fixes it.
 
+## Generating a site
+
+```sh
+wirrel demo --out dist          # a plain toy site, to see it work
+wirrel data > site.json         # everything a real generator needs
+your-generator site.json dist   # lays the pages out however it likes
+wirrel verify dist              # every promised page is there
+```
+
+`wirrel data` prints the site as JSON (see [Commands](#commands) for its
+fields): articles with their bodies already rendered, every change and commit
+with its parsed diff, the file tree, the redirect map, and `pages` — every page
+the site has promised to answer, each with the `url` it answers at, the `file`
+to write, and a `kind` saying what belongs there. Every URL comes resolved, so
+a generator never builds one itself. A generator writes a page for each entry in
+`pages`, and `wirrel verify` fails a site missing any of them.
+
+| kind | at | what it should say |
+| --- | --- | --- |
+| `index` | `/` | the front door |
+| `changelog` | `/changelog/` | every create, update, move and delete |
+| `articles-by-id` | `/articles/by-id/` | every article, id order, deleted ones too |
+| `article` | `/article/<slug>/` | the article: `body_html` |
+| `id-stub` | `/articles/by-id/<n>/` | nothing but the way to `to`: a refresh, a link, and a canonical naming `to`, so the permalink never competes with the article |
+| `article-changes` | `/changes/by-id/<n>/` | one article's history |
+| `deleted-article` | `/articles/by-id/<n>/` | that the article was deleted, and where its history is |
+| `tombstone` | `/article/<slug>/` | that an article left here (`departure`: `moved` or `deleted`), never where it went |
+| `commit` | `/changes/by-sha/<sha>/` | one commit: its message and diff |
+| `not-found` | `/404.html` | that nothing is here |
+
+The dead ends (`deleted-article`, `tombstone`, `not-found`) are worth a
+`noindex`. Anything else is the generator's: navigation, styles, scripts, extra
+pages. `wirrel demo` is a deliberately bare generator — `src/demo.rs` reads only
+the same data — and links `/assets/style.css` if the repo has one.
+
 ## Addresses
 
 | address | what |
 | --- | --- |
-| `/` | the index: recent changes |
+| `/` | the index |
 | `/article/<slug>/` | an article, or a tombstone at a slug one moved away from or was deleted at |
 | `/articles/by-id/` | every article, id order; deleted ones struck through |
 | `/articles/by-id/<n>/` | the id permalink; a stub pointing at the article, or a deletion notice |
 | `/changelog/` | every create, update, move and delete |
 | `/changes/by-id/<n>/` | one article's history |
 | `/changes/by-sha/<sha>/` | one commit: its description and diff |
-| `/assets/…` | site assets, `wirrel.css` and `style.css` among them |
-| `/sidebar.html` | the sidebar's file tree, fetched by every page |
 | `/404.html` | everything else |
 
 A free-form slug appears in exactly one place — the tail of `/article/` — and
@@ -50,8 +85,8 @@ The scheme carries no version segment. Changing it again would break inbound
 links rather than run two schemes side by side — a deliberate trade, taken
 because `routes.rs` holds every URL the site emits, so a re-cut is one file.
 
-`build` writes a stub page at each id permalink, so ids resolve on a host that
-can't be told about redirects; `redirects` emits the same mapping for hosts that
+Every id permalink is a page of its own (an `id-stub`), so ids resolve on a host
+that can't be told about redirects; `redirects` emits the same mapping for hosts that
 can serve a real one.
 
 An article's changes page is keyed by id rather than hung under the article, and
@@ -60,25 +95,10 @@ slug is `<slug>/changes`, and a slug's tail is the author's to name.
 
 ## Assets
 
-The assets directory (`--assets`, default `./assets`) is copied verbatim into
-the site, so `style.css` there becomes `/assets/style.css`. Every page links that
-address — root-relative, so it resolves the same from an article nested at any
-depth. Where the files come from is a layout question and where they land is an
-addressing one, so `--assets ./static` still publishes to `/assets/`, exactly as
-`--articles` never appears in an article's URL.
-
-The default layout keeps assets out of the article root entirely. Point the two
-at overlapping directories and the assets are still exempt from the non-markdown
-check — that check is about stray files among the articles.
-
-Every page links two stylesheets there, in order: `wirrel.css`, then the site's
-`style.css`. The first is wirrel's own, written on every build. It carries only
-the rules the generated HTML depends on — the `.diff` colors on commit pages,
-the copy button's placement on `.copyable` code blocks, and the sidebar's
-layout — and the site's sheet,
-loading after it, overrides any of them by cascade. A repo with no `style.css`
-gets a small default. `wirrel.css` is reserved: a repo asset by that name is
-overwritten on build, and `wirrel check` warns about one.
+The assets directory (`--assets`, default `./assets`) holds the files that
+aren't articles. It is exempt from the article root's markdown-only rule, which
+matters only if the two overlap; the default layout keeps them apart. `demo`
+copies it verbatim to `/assets/`; a real generator copies whatever it likes.
 
 ## Frontmatter
 
@@ -91,51 +111,15 @@ title: Choosing a Direction
 ---
 ```
 
-`title` identifies the article: the page's `<title>`, the listings, the
-changelog, and `wirrel link`. Without one, the slug (from the file path) stands
+`title` identifies the article: it is the `title` in `data`, and what
+`wirrel link` searches. Without one, the slug (from the file path) stands
 in. It is not content: the article body renders exactly as written, with no
 heading injected, and headings in the body are never read as the title.
 Unrecognized keys are ignored.
 
-## Top bar and sidebar
-
-Every page but the id-permalink stubs opens with a top bar, fixed across the
-top, holding the site-wide pages: the index, the changelog, and the id
-listing. It takes the body's background, so content scrolling beneath it
-stays hidden, and anchors land below it.
-
-Under it, where the screen is at least `50rem` wide, is a file browser like an
-editor's explorer: every article, as the files and folders it is.
-
-Folders come first, each a native `<details>`; files are named for the file,
-not the title. Each article carries a history icon at the end of its row,
-linking its changes page — the one way there. Folders start shut, and the
-way down to the page being shown opens, its link marked
-`aria-current="page"`; on a history page that's the article's icon, and the
-article's name is set bold with it.
-
-The tree is written once, to `/sidebar.html`, and the script at the end of each
-page fetches it into an empty `<nav class="sidebar">`, so a page's weight
-doesn't grow with the site. Once there's room the script puts `has-sidebar` on
-`<html>`, and `wirrel.css` pins the sidebar along the left edge, making room by
-padding `<html>` rather than restyling `<body>`, so a site's own body rules,
-such as a centred measure, still apply to what's left.
-
-Its width is `--sidebar-width`, 16rem unless the site's stylesheet sets another
-on `:root`. A reader resizes it by dragging its right edge, or by focusing the
-edge and pressing the arrow keys (with shift for bigger steps); a double click
-resets it. The width is kept in `localStorage`, so it holds across pages and
-visits, and it is clamped between 10rem and half the window.
-
-On a narrower screen there is no sidebar, nor without script or where the fetch
-fails (a page opened from disk, say). The index stands in: it lists the 50
-latest changes and then the whole tree, unfolded, as a `.files` section. Beside
-a sidebar the changes fill the viewport and scroll in place and the `.files`
-section is hidden; without one only the latest five changes show.
-
 ## Code blocks
 
-Add `copy` to a fence's info string and the block gets a copy button:
+Add `copy` to a fence's info string to mark the block for a copy button:
 
 ````markdown
 ```sh copy
@@ -144,22 +128,10 @@ cargo install wirrel
 ````
 
 The flag is stripped before rendering, so the language stays first and GitHub
-still highlights the fence. The button comes from a small script inlined at the
-end of every page. It only appears where the browser exposes a clipboard —
-secure origins: https, `localhost`, `127.0.0.1`, `[::1]` — and logs a console
-warning on a page that has flagged blocks but no clipboard, since `[::]` or a
-LAN address silently fails that test. The copied text drops the fence's
-trailing newline so a pasted command doesn't run on its own.
-
-The block renders as `<div class="copyable"><pre>…</pre></div>`, and the script
-appends a `<button>` to the div once it has a clipboard — so a built page on
-disk has no button in it. `wirrel.css` lays the row out with flexbox — the code scrolls, the button keeps
-the far right — and draws the icon as a CSS mask over the text colour, with
-`data-state="copied"` and `"failed"` swapping it briefly after a click. A custom
-stylesheet themes the row as its code tray (`.copyable` for the surface,
-`.copyable pre` to drop the pre's own) and may replace the icon by pointing
-`.copyable button::before { mask-image: url(/assets/your.svg) }` at an asset of
-its own.
+still highlights the fence. The block renders as
+`<div class="copyable"><pre>…</pre></div>`; the button itself is the site's to
+add, typically from a script that appends one to each `.copyable` once the page
+has a clipboard.
 
 ## Footnotes
 
@@ -172,7 +144,7 @@ A reference renders as `<sup class="footnote-reference" id="fnref-name">` around
 a link to the note (two on one word are comma-separated, so they don't read as
 one number); the notes are an `<ol>` in `<section class="footnotes">`, after an
 `<hr>`, each `<li id="fn-name">` ending in a `.footnote-backref` link per
-reference. None of it needs `wirrel.css`; the look is the stylesheet's.
+reference. The look is the site's stylesheet's.
 
 ## Math
 
@@ -246,8 +218,7 @@ directory is as trusted as wirrel itself.
 Highlighted tokens are `<span class="ts-…">`, named for tree-sitter's capture
 names with dots as hyphens (`function.method` is `.ts-function-method`). The
 list is fixed in `highlight.rs`; a capture not on it takes its closest listed
-name, or no span. `wirrel.css` colours them for a light background; a custom
-stylesheet restates the `.ts-` rules to retheme.
+name, or no span. The site's stylesheet colours them.
 
 Once any grammar loads, `check` warns about fence languages none covers.
 
@@ -262,14 +233,8 @@ Once any grammar loads, `check` warns about fence languages none covers.
   `/id/N/` links, links to deleted articles (a warning; they still resolve),
   malformed LaTeX (a warning; it renders as an error),
   missing titles (no frontmatter `title`; the slug stands in), articles
-  beneath another article, non-markdown files under the article root, and an `assets/wirrel.css` the
-  build would overwrite.
+  beneath another article, and non-markdown files under the article root.
 - `wirrel link <query>` — interactive fuzzy finder; prints the `/id/N/` link.
-- `wirrel build --out dist` — render the site content: article pages (each with a
-  created/updated header), the index, the sidebar, the id
-  listing, the changelog, a change list and id-permalink stub per article, a diff page per
-  commit, the assets, a tombstone at every vacated slug, a notice at every
-  deleted id, and a `404.html`.
 - `wirrel redirects` — print the id permalink map as JSON on stdout, for a
   separate deploy tool to consume.
 - `wirrel data` — print the whole site as JSON on stdout, for a site's own
@@ -294,14 +259,16 @@ Once any grammar loads, `check` warns about fence languages none covers.
   - `redirects` — as `wirrel redirects`.
 - `wirrel verify <dir>` — check that a built site holds every page `data`
   lists; names each one missing and fails if any is.
+- `wirrel demo --out dist` — build a plain toy site: every page in `pages`,
+  unstyled but for the repo's own `/assets/style.css`, and the assets directory
+  copied to `/assets/`.
 
 Global flags: `--repo <path>` (default `.`), `--articles <dir>` (default
 `./articles`), `--assets <dir>` (default `./assets`), `--grammars <dir>`
-(default `./grammars`), and `--favicon <url>` (none by default; when given,
-every page links it as its icon, so it can live on a CDN).
+(default `./grammars`).
 
 Each flag reads an environment variable when it is absent — `WIRREL_REPO`,
-`WIRREL_ARTICLES`, `WIRREL_ASSETS`, `WIRREL_GRAMMARS`, `WIRREL_FAVICON` — so a
+`WIRREL_ARTICLES`, `WIRREL_ASSETS`, `WIRREL_GRAMMARS` — so a
 repo whose layout differs from the defaults can export its layout once instead
 of repeating flags on every command. An explicit flag still wins over the
 variable.
@@ -311,15 +278,10 @@ tool never needs to know the origin it will be served from, so the site builds
 the same whatever host answers for it, and a preview deploy is a working copy
 rather than one pointing at production.
 
-Pages carry no canonical tag. Each is served at a single address and links to it
-root-relatively, so a self-referential canonical would only restate the URL the
-crawler already followed. The id permalink stubs are the exception: theirs names
-the article, so a permalink never competes with the page it stands in for.
-
 ## Retired slugs
 
 A `move:` commit changes an article's slug. The old address is not redirected:
-`build` writes a tombstone there saying the article has moved, and nothing more.
+a `tombstone` page answers there saying the article has moved, and nothing more.
 Deliberately — a slug can change hands, and two articles can each have passed
 through the same one, so a forwarding address would have to pick a winner. The
 id permalink is the handle that always resolves.
@@ -362,18 +324,10 @@ whichever happened last.
 - `frontmatter.rs` — the leading `---` metadata block (`title`).
 - `markdown.rs` — pulldown-cmark rendering; hydrates `/id/N/` links to slug URLs.
 - `highlight.rs` — tree-sitter highlighting of code blocks with loaded grammars.
-- `html.rs` — shared page shell / escaping helpers.
-- `index_page.rs`, `articles_page.rs`, `changelog_page.rs`, `changes_page.rs`,
-  `change_page.rs` — the generated index, the id listing, the changelog, one
-  article's history, and the per-commit diff page.
-- `sidebar.rs` — the sidebar's file tree.
-- `base.css` — the rules the generated pages depend on, written to
-  `assets/wirrel.css` on every build.
-- `default.css` — the `style.css` written when the repo supplies none.
-- `copy.js`, `sidebar.js` — the copy button and the sidebar loader, inlined
-  together at the end of every page.
-- `gone_page.rs` — the dead ends: slug tombstones, deleted-id notices, and the
-  404 body.
+- `diff.rs` — a commit's unified diff, parsed into files, hunks and lines.
+- `view.rs` — the site as data: what `data` prints and `verify` checks.
+- `demo.rs` — the toy generator behind `demo`; reads only `view::Site`.
+- `html.rs` — escaping.
 
 Commit convention: `<type>: <description>`, type one of create, update, move,
 delete, meta.
