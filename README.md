@@ -30,8 +30,7 @@ still builds; moving the inner article out fixes it.
 ## Generating a site
 
 ```sh
-wirrel demo --out dist          # a plain toy site, to see it work
-wirrel data > site.json         # everything a real generator needs
+wirrel data > site.json         # everything a generator needs
 your-generator site.json dist   # lays the pages out however it likes
 wirrel verify dist              # every promised page is there
 ```
@@ -59,8 +58,23 @@ a generator never builds one itself. A generator writes a page for each entry in
 
 The dead ends (`deleted-article`, `tombstone`, `not-found`) are worth a
 `noindex`. Anything else is the generator's: navigation, styles, scripts, extra
-pages. `wirrel demo` is a deliberately bare generator — `src/demo.rs` reads only
-the same data — and links `/assets/style.css` if the repo has one.
+pages.
+
+### The demo
+
+`demo/` is a deliberately bare generator, a separate binary that knows wirrel
+only through `wirrel data`. It runs wirrel on a repo you point it at, writes
+every page, links `/assets/style.css`, and copies the assets directory to
+`/assets/`:
+
+```sh
+cargo build                                 # builds wirrel and wirrel-demo
+target/debug/wirrel-demo --repo ~/notes --out dist
+target/debug/wirrel --repo ~/notes verify dist
+```
+
+It uses the `wirrel` built beside it, else the one on the `PATH`; `--wirrel`
+(or `WIRREL_BIN`) names another. The repo must pass `wirrel check`.
 
 ## Addresses
 
@@ -97,8 +111,9 @@ slug is `<slug>/changes`, and a slug's tail is the author's to name.
 
 The assets directory (`--assets`, default `./assets`) holds the files that
 aren't articles. It is exempt from the article root's markdown-only rule, which
-matters only if the two overlap; the default layout keeps them apart. `demo`
-copies it verbatim to `/assets/`; a real generator copies whatever it likes.
+matters only if the two overlap; the default layout keeps them apart. wirrel
+does nothing else with it: a generator copies whatever it likes (the demo copies
+it verbatim to `/assets/`).
 
 ## Frontmatter
 
@@ -259,9 +274,6 @@ Once any grammar loads, `check` warns about fence languages none covers.
   - `redirects` — as `wirrel redirects`.
 - `wirrel verify <dir>` — check that a built site holds every page `data`
   lists; names each one missing and fails if any is.
-- `wirrel demo --out dist` — build a plain toy site: every page in `pages`,
-  unstyled but for the repo's own `/assets/style.css`, and the assets directory
-  copied to `/assets/`.
 
 Global flags: `--repo <path>` (default `.`), `--articles <dir>` (default
 `./articles`), `--assets <dir>` (default `./assets`), `--grammars <dir>`
@@ -326,8 +338,9 @@ whichever happened last.
 - `highlight.rs` — tree-sitter highlighting of code blocks with loaded grammars.
 - `diff.rs` — a commit's unified diff, parsed into files, hunks and lines.
 - `view.rs` — the site as data: what `data` prints and `verify` checks.
-- `demo.rs` — the toy generator behind `demo`; reads only `view::Site`.
 - `html.rs` — escaping.
+- `demo/` — a separate toy generator binary; runs `wirrel data` and reads
+  nothing else.
 
 Commit convention: `<type>: <description>`, type one of create, update, move,
 delete, meta.

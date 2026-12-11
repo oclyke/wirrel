@@ -12,6 +12,10 @@ exclude = [
   "CLAUDE.md",
 ]
 
+[workspace]
+members = ["demo"]
+default-members = [".", "demo"]
+
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 crossterm = "0.29"

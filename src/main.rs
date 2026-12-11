@@ -8,7 +8,7 @@ use crossterm::{cursor, execute, queue, terminal};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use wirrel::model::{self, Article, Model, Severity};
-use wirrel::{demo, frontmatter, git, grammars, routes, view};
+use wirrel::{frontmatter, git, grammars, routes, view};
 use wirrel::highlight::Grammars;
 use std::collections::HashMap;
 use std::error::Error;
@@ -29,8 +29,7 @@ struct Cli {
     articles: String,
 
     /// Directory holding site assets, relative to the repo root: exempt from
-    /// the article root's markdown-only rule, and copied to `/assets/` by
-    /// `demo`.
+    /// the article root's markdown-only rule.
     #[arg(long, env = "WIRREL_ASSETS", default_value = "./assets", global = true)]
     assets: String,
 
@@ -60,13 +59,6 @@ enum Commands {
     Data,
     /// Check that a built site holds every page `data` lists.
     Verify { dir: PathBuf },
-    /// Build a plain toy site into a directory, to see wirrel work.
-    ///
-    /// A real site lays out `data` with a generator of its own.
-    Demo {
-        #[arg(long, default_value = "dist")]
-        out: PathBuf,
-    },
 }
 
 fn main() {
@@ -84,7 +76,6 @@ fn main() {
         Commands::Redirects => cmd_redirects(&cli),
         Commands::Data => cmd_data(&cli),
         Commands::Verify { dir } => cmd_verify(&cli, dir),
-        Commands::Demo { out } => cmd_demo(&cli, out),
     };
     if let Err(e) = result {
         tracing::error!("{e}");
@@ -441,40 +432,6 @@ fn cmd_verify(cli: &Cli, dir: &Path) -> Result<(), Box<dyn Error>> {
         return Err(format!("{} of {} pages missing from {}", missing.len(), pages.len(), dir.display()).into());
     }
     println!("all {} pages present in {}", pages.len(), dir.display());
-    Ok(())
-}
-
-fn copy_tree(src: &Path, dst: &Path) -> Result<(), Box<dyn Error>> {
-    if !src.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let to = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            fs::create_dir_all(&to)?;
-            copy_tree(&entry.path(), &to)?;
-        } else {
-            fs::copy(entry.path(), to)?;
-        }
-    }
-    Ok(())
-}
-
-fn cmd_demo(cli: &Cli, out: &Path) -> Result<(), Box<dyn Error>> {
-    let site = load_site(cli)?;
-    let pages = demo::pages(&site);
-    for (file, html) in &pages {
-        let path = out.join(file);
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(path, html)?;
-    }
-    let assets = out.join(routes::ASSETS_DIR);
-    fs::create_dir_all(&assets)?;
-    copy_tree(&cli.repo.join(&cli.assets), &assets)?;
-    println!("built {} pages -> {}", pages.len(), out.display());
     Ok(())
 }
 

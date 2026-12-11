@@ -43,10 +43,14 @@ fn data(repo: &Path) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
-fn demo(repo: &Path) -> PathBuf {
+/// The least a generator can do: an empty file for every page `data` lists.
+fn build(repo: &Path) -> PathBuf {
     let out = repo.join("dist");
-    let run = wirrel(repo, &["demo", "--out", out.to_str().unwrap()]);
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    for p in data(repo)["pages"].as_array().unwrap() {
+        let file = out.join(p["file"].as_str().unwrap());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
     out
 }
 
@@ -273,12 +277,10 @@ fn default_layout_needs_no_flags() {
     fs::write(repo.join("assets/sub/note.txt"), "nested\n").unwrap();
     commit(repo, "create: willow");
 
-    let out = repo.join("dist");
-    let run = bare(repo).args(["demo", "--out", out.to_str().unwrap()]).output().unwrap();
+    let run = bare(repo).arg("data").output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-    assert!(out.join("article/willow/index.html").is_file());
-    assert_eq!(fs::read_to_string(out.join("assets/style.css")).unwrap(), "body { color: rebeccapurple }\n");
-    assert!(out.join("assets/sub/note.txt").is_file());
+    let site: Value = serde_json::from_slice(&run.stdout).unwrap();
+    page(&site, "/article/willow/");
 
     // Assets sit outside the article root, so they are never article candidates.
     let check = bare(repo).arg("check").output().unwrap();
@@ -287,7 +289,7 @@ fn default_layout_needs_no_flags() {
 }
 
 #[test]
-fn demo_passes_verify_and_verify_names_a_missing_page() {
+fn verify_names_a_missing_page() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     init(repo);
@@ -296,14 +298,7 @@ fn demo_passes_verify_and_verify_names_a_missing_page() {
     fs::rename(repo.join("src/willow.md"), repo.join("src/salix.md")).unwrap();
     commit(repo, "move: salix");
 
-    let out = demo(repo);
-    let article = fs::read_to_string(out.join("article/salix/index.html")).unwrap();
-    assert!(article.contains("<title>Willow</title>") && article.contains("bends"), "{article}");
-    // Root-relative, so it resolves from an article nested at any depth.
-    assert!(article.contains("<link rel=\"stylesheet\" href=\"/assets/style.css\">"));
-    let stub = fs::read_to_string(out.join("articles/by-id/1/index.html")).unwrap();
-    assert!(stub.contains("url=/article/salix/") && stub.contains("rel=\"canonical\" href=\"/article/salix/\""));
-
+    let out = build(repo);
     let verify = |out: &Path| wirrel(repo, &["verify", out.to_str().unwrap()]);
     assert!(verify(&out).status.success());
 

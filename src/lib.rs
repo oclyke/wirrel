@@ -1,5 +1,4 @@
 pub mod commits;
-pub mod demo;
 pub mod diff;
 pub mod frontmatter;
 pub mod git;

@@ -7,11 +7,6 @@
 
 use crate::model::Id;
 
-/// Where assets land in the built site. Which repo directory they come from is
-/// a layout question, settled by `--assets`; this is the address they get, the
-/// same way `--articles` never shows up in an article's URL.
-pub const ASSETS_DIR: &str = "assets";
-
 pub fn index() -> String {
     "/".into()
 }

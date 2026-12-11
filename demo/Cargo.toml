@@ -1,0 +1,15 @@
+[package]
+name = "wirrel-demo"
+description = "A bare toy site built from `wirrel data`"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+wirrel = { path = ".." }
